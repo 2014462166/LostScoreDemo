@@ -1,0 +1,25 @@
+# Unreal Engine local build products and editor state
+Binaries/
+DerivedDataCache/
+Intermediate/
+Saved/
+builds/
+*.sln
+*.VC.db
+*.VC.opendb
+.vs/
+.idea/
+*.suo
+*.user
+
+# Local tools, environment and credentials
+.codex/
+node_modules/
+.env
+.env.*
+!.env.example
+*.pfx
+*.key
+~$*
+Thumbs.db
+Desktop.ini
