@@ -3,7 +3,11 @@
 	"EngineAssociation": "5.9",
 	"Category": "",
 	"Description": "",
+	"Modules": [
+		{ "Name": "LostScore", "Type": "Runtime", "LoadingPhase": "Default" }
+	],
 	"Plugins": [
+		{ "Name": "Paper2D", "Enabled": true },
 		{
 			"Name": "ModelingToolsEditorMode",
 			"Enabled": true,
