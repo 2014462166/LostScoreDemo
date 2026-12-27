@@ -33,8 +33,9 @@ inline constexpr FChapter Chapters[] = {
     {TEXT("L_Winter"),TEXT("第四章"),TEXT("永冬雪原"),28,32,TEXT("归途")},
     {TEXT("L_Capital"),TEXT("第五章"),TEXT("旧日王都"),35,39,TEXT("新生")},
     {TEXT("L_Finale"),TEXT("终章"),TEXT("琴室之前"),42,45,TEXT("")},
+    {TEXT("L_Dawn"),TEXT("真终章"),TEXT("让每一扇窗自己亮起"),46,49,TEXT("")},
 };
-inline constexpr FRoom Rooms[] = {
+inline constexpr FRoom Core[] = {
     {TEXT("白塔花园"),0,1,{0,1,2,3,4},-687,None,-305,EFind::Thread,0},
     {TEXT("落钟长廊"),1,1,{3,2,1,1,0},None,None,394,EFind::Dew,0},
     {TEXT("旧村庭院"),0,1,{0,1,1,1,0},-362,None,320,EFind::Thread,1},
@@ -81,8 +82,12 @@ inline constexpr FRoom Rooms[] = {
     {TEXT("守卫庭院"),1,1,{1,1,1,1,1},None,None,297,EFind::Dew,6},
     {TEXT("铜环之门"),2,1,{1,2,2,2,2},None,None,None,EFind::None,6},
     {TEXT("窗下琴室"),3,1,{2,1,1,1,1},None,None,297,EFind::Medal,6},
+    {TEXT("渡河灯船"),0,1,{1,1,1,1,1},-330,None,None,EFind::None,7},
+    {TEXT("南渠水门"),1,1,{1,2,1,1,1},None,None,-325,EFind::Dew,7},
+    {TEXT("万民钟楼"),2,1,{1,1,2,1,1},None,None,None,EFind::None,7},
+    {TEXT("黎明广场"),3,1,{1,1,1,1,1},None,None,None,EFind::None,7},
 };
-inline constexpr FPassage Links[] = {
+inline constexpr FPassage CoreLinks[] = {
     {0,606,1,-619},
     {1,619,12,-619},
     {12,619,13,-619},
@@ -134,7 +139,9 @@ inline constexpr FPassage Links[] = {
     {42,619,43,-619},
     {43,619,44,-619},
     {44,619,45,-619},
+    {46,619,47,-619},{47,619,48,-619},{48,619,49,-619},
 };
+#include "CastleWings.h"
 inline constexpr int32 Span=1480;
 inline int32 Center(int32 Id) { return Rooms[Id].Col*Span; }
 inline int32 BaseZ(int32 Id) { return (1-Rooms[Id].Row)*1600; }
@@ -142,8 +149,6 @@ inline bool Corridor(const FPassage& L)
 {
     return Rooms[L.A].Chapter==Rooms[L.B].Chapter && Rooms[L.A].Row==Rooms[L.B].Row;
 }
-inline constexpr int32 RoomCount = UE_ARRAY_COUNT(Rooms);
-inline constexpr int32 Edges = UE_ARRAY_COUNT(Links);
 inline constexpr int32 Xs[] = {-740,-450,-150,150,450,740};
 inline int32 Ground(int32 Room, float X)
 {
@@ -165,10 +170,12 @@ inline constexpr FBeam Beams[] = {
 };
 inline int32 CacheHeight(int32 Id)
 {
+    if(Trial(Id)==ETrial::Ascent) return BaseZ(Id)+565;
     for(const auto& Beam:Beams)
         if(Beam.Id==Id && Beam.X==Rooms[Id].Cache) return BaseZ(Id)+Beam.Top;
     return Ground(Id,Rooms[Id].Cache);
 }
+#include "CastleBoard.h"
 struct FJourney
 {
     static constexpr int32 MaxHeals = 3;
@@ -176,6 +183,33 @@ struct FJourney
     bool Visited[RoomCount]={}, Looted[RoomCount]={}, Slain[RoomCount]={};
     bool Unlocked[Edges]={}, Traversed[Edges]={};
     int32 Spawn=-550;
+    bool Solved[RoomCount]={};
+    bool Allied=false, Confronted=false;
+    float Seconds[UE_ARRAY_COUNT(Chapters)]={};
+    int32 Evidence() const
+    {
+        int32 N=0;
+        for(int32 C=1;C<=5;++C) if(Solved[Wing(C,3,8)]) ++N;
+        return N;
+    }
+    bool CanPersuade() const { return Evidence()==5; }
+    bool Complete(int32 C) const { return Solved[Wing(C,Districts-1,6)]; }
+    bool Cleared(int32 Id) const
+    {
+        switch(Trial(Id))
+        {
+            case ETrial::Ascent: return Looted[Id];
+            case ETrial::Watch: return Slain[Id];
+            case ETrial::Rest: return true;
+            default: return Solved[Id];
+        }
+    }
+    int32 Missing(int32 Id) const
+    {
+        const int32 First=Id-SiteOf(Id);
+        for(int32 I=First+1;I<First+6;++I) if(!Cleared(I)) return I;
+        return INDEX_NONE;
+    }
     int32 SongCount() const
     {
         int32 Result=0;

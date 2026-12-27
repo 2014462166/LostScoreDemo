@@ -142,7 +142,7 @@ void ACastleHUD::Title()
 }
 void ACastleHUD::Weather()
 {
-    const uint32 Tone[]={0xffc48d,0xc7eeae,0xff6a59,0xb6ebe9,0xe8faff,0xffe6a6,0xeee5ff};
+    const uint32 Tone[]={0xffc48d,0xc7eeae,0xff6a59,0xb6ebe9,0xe8faff,0xffe6a6,0xeee5ff,0xffdf97};
     const int32 N=Chapter==4?196:56;
     for(int32 I=0;I<N;++I)
     {
@@ -185,6 +185,7 @@ void ACastleHUD::DrawSite(int32 Id)
             Box(U-2,G.Y+5,4,4,Cream);
         }
     }
+    DrawTrials(Id);
     if(Id==4 || Id==30)
     {
         for(int32 K=0;K<15;++K)
@@ -261,6 +262,7 @@ void ACastleHUD::PaintWorld()
         Icon(0,B.X-52+HitFlash*66,B.Y-100+Bob,104,X()<R.Beast);
         for(int32 J=0;J<3;++J) Box(B.X-33+J*23,B.Y-116,20,6,J<BeastHP?Rose:Steel);
     }
+    DrawCrown();
     if(Swing>0)
     {
         const float T=1-Swing/.34f;
@@ -312,6 +314,8 @@ void ACastleHUD::PaintBook()
     TArray<FItem> Items;
     if(Tab==0)
     {
+        for(int32 C=1;C<=5;++C) if(Run.Solved[Wing(C,3,8)])
+            Items.Add({3,Proofs[C-1],TEXT("1"),Chapters[C].Name,FString::Printf(TEXT("王令物证   %d / 5"),Run.Evidence())});
         if(Run.Thread) Items.Add({2,TEXT("金丝线"),FString::FromInt(Run.Thread),TEXT("从荆棘中抽出的金色细线。"),TEXT("材料  ·  采集或击败荆棘兽获得")});
         if(Run.Medal) Items.Add({3,TEXT("旧钟铜片"),FString::FromInt(Run.Medal),TEXT("边缘刻着褪色的音符。"),TEXT("材料  ·  旧村遗物")});
         for(int32 J=0;J<RoomCount;++J) if(Run.Looted[J] && Rooms[J].Find==EFind::Score)
@@ -341,11 +345,11 @@ void ACastleHUD::PaintBook()
             Label(Items[I].Name,407,Y+22,24,I==Row?Cream:Muted);
             Label(Items[I].Amount,633,Y+25,20,Gold,true);
         }
-        const auto& Selected=Items[Row];
-        Icon(Selected.Symbol,941,336,114);
-        Label(Selected.Name,998,465,29,Gold,true);
-        Label(Selected.Info,998,531,22,Cream,true);
-        Label(Selected.Hint,998,577,21,Ice,true);
+        const auto& Item=Items[Row];
+        Icon(Item.Symbol,941,336,114);
+        Label(Item.Name,998,465,29,Gold,true);
+        Label(Item.Info,998,531,22,Cream,true);
+        Label(Item.Hint,998,577,21,Ice,true);
     }
     Box(318,670,962,2,Rim);
     Ornament(800,709,134,.75f);
@@ -364,9 +368,12 @@ void ACastleHUD::PaintMap()
         MinRow=FMath::Min(MinRow,Rooms[I].Row);
         MaxRow=FMath::Max(MaxRow,Rooms[I].Row);
     }
+    const float Pitch=FMath::Min(123.f,345.f/FMath::Max(1,MaxRow-MinRow));
+    const float Width=FMath::Min(196.f,990.f/FMath::Max(1,MaxCol));
+    const bool Dense=Pitch<65;
     auto MapPoint=[=](int32 I)
     {
-        return FVector2D(800+196*(Rooms[I].Col-MaxCol*.5f),448+123*(Rooms[I].Row-(MinRow+MaxRow)*.5f));
+        return FVector2D(800+Width*(Rooms[I].Col-MaxCol*.5f),448+Pitch*(Rooms[I].Row-(MinRow+MaxRow)*.5f));
     };
     for(int32 I=0;I<Edges;++I) if(Run.Traversed[I] && Rooms[Links[I].A].Chapter==Chapter && Rooms[Links[I].B].Chapter==Chapter)
     {
@@ -378,6 +385,16 @@ void ACastleHUD::PaintMap()
     {
         const auto P=MapPoint(I);
         const bool Here=I==Run.Room;
+        if(Dense)
+        {
+            Box(P.X-67,P.Y-11,134,22,Here?Gold:Rim);
+            Box(P.X-65,P.Y-10,130,20,Here?0x47435b:Ink);
+            Label(Rooms[I].Name,P.X,P.Y-10,18,Here?Gold:Cream,true);
+            if(Rooms[I].Fire!=None) Icon(7,P.X+43,P.Y-12,22);
+            if(Here) Icon(5,P.X-67,P.Y-12,22);
+            if(I>=CoreRooms && Run.Cleared(I)) Box(P.X-38,P.Y+8,76,2,Gold);
+            continue;
+        }
         Box(P.X-83,P.Y-34,166,68,Here?Gold:Rim);
         Box(P.X-80,P.Y-31,160,62,Here?0x47435b:Ink);
         Label(Rooms[I].Name,P.X,P.Y-14,23,Here?Gold:Cream,true);
@@ -385,6 +402,7 @@ void ACastleHUD::PaintMap()
         if(Here) Icon(5,P.X-86,P.Y-50,34);
     }
     Box(204,659,1192,2,Rim);
+    if(Run.Room>=CoreRooms) Label(Tales[Chapter][District(Run.Room)].Name,1100,694,22,Gold);
     Icon(5,207,692,32); Label(TEXT("当前位置"),251,694,22,Cream);
     Icon(7,406,692,32); Label(TEXT("篝火"),451,694,22,Cream);
 }
@@ -399,8 +417,10 @@ void ACastleHUD::DrawHUD()
     if(Panel==EPanel::Play) { PaintVitals(); Title(); }
     if(Panel!=EPanel::Play)
     {
-        Box(0,0,1600,900,Ink,.78f);
+        Box(0,0,1600,900,Ink,Panel==EPanel::Story?.32f:.78f);
         if(Panel==EPanel::Bag) PaintBook();
+        else if(Panel==EPanel::Story) DrawDialogue();
+        else if(Panel==EPanel::Puzzle) DrawPuzzle();
         else PaintMap();
     }
 #if !UE_BUILD_SHIPPING
@@ -408,11 +428,11 @@ void ACastleHUD::DrawHUD()
 #endif
 }
 #if !UE_BUILD_SHIPPING
-// Development-only traversal across all seven packaged map paths.
+// Development-only traversal across all eight packaged map paths.
 void ACastleHUD::CheckPlay()
 {
     if(FPlatformTime::Seconds()<CaptureAt || FScreenshotRequest::IsScreenshotRequested()) return;
-    CaptureAt=FPlatformTime::Seconds()+.85;
+    CaptureAt=FPlatformTime::Seconds()+.45;
     auto Snap=[&](const TCHAR* Kind)
     {
         FString File=FString::Printf(TEXT("%s_%s.png"),Chapters[Chapter].Map,Kind);
@@ -439,13 +459,213 @@ void ACastleHUD::CheckPlay()
     case 5: Snap(Chapter==0?TEXT("Map"):TEXT("Interior")); break;
     case 6:
         if(!Chapter) Atlas();
-        Arrive(Chapters[Chapter].Last,619);
+        Arrive(Wing(Chapter,0),-150);
         break;
-    case 7: Snap(TEXT("End")); break;
+    case 7:
+        ensureAlways(!Run.Complete(Chapter));
+        ensureAlways(FMath::Abs(Hero->GetActorLocation().Z-Ground(Run.Room,-150)-90)<6);
+        Snap(TEXT("Wing"));
+        Arrive(Wing(Chapter,0,2),0);
+        break;
     case 8:
-        if(Chapter<6){ Interact(); break; }
+        if(Trial(Run.Room)==ETrial::Stars) Interact();
+        break;
+    case 9: Snap(TEXT("Board")); break;
+    case 10:
+        if(Panel==EPanel::Puzzle) ShowPanel(EPanel::Puzzle);
+        Arrive(Wing(Chapter,3,8),0);
+        Run.Solved[Run.Room-1]=Run.Slain[Run.Room-1]=Run.Looted[Run.Room-1]=true;
+        break;
+    case 11: Interact(); break;
+    case 12: Snap(TEXT("Trace")); break;
+    case 13:
+        ensureAlways(Panel==EPanel::Story);
+        if(Panel==EPanel::Story) Advance();
+        for(int32 D=0;D<Districts;++D) Run.Solved[Wing(Chapter,D,6)]=true;
+        Arrive(Chapters[Chapter].Last,Chapter<6?619:0);
+        break;
+    case 14:
+        Snap(TEXT("End"));
+        break;
+    case 15:
+        Interact();
+        if(Chapter==6)
+        {
+            ensureAlways(Run.CanPersuade());
+            Interact();
+            for(int32 I=0;I<4;++I) Advance();
+            ensureAlways(Fighting);
+        }
+        break;
+    case 16: Snap(Chapter==6?TEXT("Battle"):TEXT("Dawn")); break;
+    case 17:
+        if(Chapter==6)
+        {
+            Run.Solved[Wing(5,3,8)]=false;
+            ensureAlways(!Run.CanPersuade());
+            Hero->SetActorLocation(FVector(Origin()+BossX-95,0,Ground(45,BossX)+92));
+            Face=1;
+            CastTime=1.4f;
+            BossHP=1;
+            Strike();
+            ensureAlways(Dialogue==2 && !Run.Allied && !Fighting);
+        }
+        else ensureAlways(Chapter==7 && Run.Allied && Dialogue==4);
+        break;
+    case 18: if(Chapter==6) Snap(TEXT("Regret")); break;
+    case 19:
+        if(Chapter==6)
+        {
+            ShowPanel(EPanel::Story);
+            Run.Solved[Wing(5,3,8)]=true;
+            BossHP=1;
+            Fighting=true;
+            Strike();
+            ensureAlways(Dialogue==3 && Run.Allied);
+        }
+        break;
+    case 20: if(Chapter==6) Snap(TEXT("Accord")); break;
+    case 21:
+        if(Chapter==6){ for(int32 I=0;I<8;++I) Advance(); break; }
         [[fallthrough]];
     default: FPlatformMisc::RequestExit(false); Verify=false; break;
     }
 }
 #endif
+
+void ACastleHUD::DrawTrials(int32 Id)
+{
+    const int32 Offset=Center(Id)-Origin();
+    const auto T=Trial(Id);
+    if(T==ETrial::Ascent)
+    {
+        for(int32 I=0;I<4;++I)
+        {
+            const auto B=Flight(Id,I);
+            const auto P=Point(Offset+B.X,BaseZ(Id)+B.Top);
+            Box(P.X-65,P.Y,130,14,Ink);
+            Box(P.X-65,P.Y,130,3,Gold);
+            Ornament(P.X,P.Y+8,54,.85f);
+            for(int32 S:{-1,1}) Stroke(P.X+S*57,P.Y,P.X+S*57,P.Y-675,Steel,1);
+        }
+    }
+    if(Id!=Run.Room || Panel==EPanel::Story) return;
+    const auto P=Point(0,Ground(Id,0)+235);
+    if(T==ETrial::Shrine || T==ETrial::Vault || T==ETrial::Stars || T==ETrial::Bells ||
+       T==ETrial::Glass || (Id==45 && !Fighting) || Id==49)
+    {
+        const uint32 Tint=Run.Solved[Id]?Gold:Ice;
+        const float V=P.Y+5*FMath::Sin(Clock*2);
+        for(int32 S:{-1,1})
+        {
+            Stroke(P.X-13,V,P.X,V+17*S,Tint,2);
+            Stroke(P.X+13,V,P.X,V+17*S,Tint,2);
+        }
+        if(!Run.Solved[Id]) Box(P.X-3,V-3,6,6,Cream);
+        if(T==ETrial::Shrine)
+            for(int32 I=1;I<=5;++I) Box(P.X+(I-3)*22-5,V+34,10,5,Run.Cleared(Id-6+I)?Gold:Steel);
+    }
+    if(Id>=CoreRooms && FMath::Abs(X())<360 && Panel==EPanel::Play)
+    {
+        const TCHAR* Hint=T==ETrial::Ascent?TEXT("悬梁  ·  取下高处的铜片"):Rooms[Id].Name;
+        Label(Hint,800,132,24,Gold,true);
+    }
+}
+
+void ACastleHUD::DrawPuzzle()
+{
+    Frame(345,115,910,670);
+    const ETrial T=Board.Kind;
+    if(T==ETrial::Archive)
+    {
+        Label(Instruments[Chapter],800,190,40,Gold,true);
+        const TCHAR* Signs[][3]={{},{TEXT("春"),TEXT("夏"),TEXT("秋")},{TEXT("左"),TEXT("中"),TEXT("右")},
+            {TEXT("风"),TEXT("水"),TEXT("管")},{TEXT("山"),TEXT("雪"),TEXT("灯")},{TEXT("轻"),TEXT("停"),TEXT("重")}};
+        for(int32 I=0;I<6;++I)
+            Label(Signs[Chapter][Board.Phrase[I]],575+I*90,345,34,I<Progress?Gold:Muted,true);
+        for(int32 I=0;I<3;++I)
+        {
+            const int32 U=600+I*200;
+            if(I==Cursor) Frame(U-73,482,146,120);
+            Label(Signs[Chapter][I],U,518,45,I==Cursor?Gold:Muted,true);
+        }
+        Label(TEXT("照着旧痕，依次回应"),800,698,23,Ice,true);
+        return;
+    }
+    Label(TrialName(T),800,152,38,Gold,true);
+    const TCHAR* Stars[]={TEXT("触碰一星，四邻同变。让群星同时亮起"),TEXT("触碰一星，斜邻同变。让群星同时亮起"),
+        TEXT("触碰一星，整行整列同变。让群星同时亮起"),TEXT("触碰一星，周围八星同变。让群星同时亮起")};
+    const TCHAR* Rule=T==ETrial::Bells?(Board.Complement?TEXT("揭开两枚钟印，两数相加为九即可共鸣"):TEXT("揭开两枚同纹的钟印，让八对钟印相认")):
+        T==ETrial::Stars?Stars[Board.Pattern]:
+        TEXT("金色刻纹不可改动。每行每列填入一至四，各不重复");
+    Label(Rule,800,224,24,Ice,true);
+    const TCHAR* Marks[]={TEXT(""),TEXT("月"),TEXT("翼"),TEXT("雪"),TEXT("花"),TEXT("风"),TEXT("云"),TEXT("雨"),TEXT("日")};
+    for(int32 I=0;I<16;++I)
+    {
+        const int32 U=632+112*(I%4),V=329+112*(I/4);
+        const bool Focus=Cursor==I;
+        Box(U-51,V-51,102,102,Focus?Gold:Rim);
+        Box(U-49,V-49,98,98,Focus?0x414358:Night);
+        if(Focus) Ornament(U,V+44,44,1);
+        const int32 N=Board.Cells[I];
+        if(T==ETrial::Stars)
+        {
+            for(int32 D=0;D<8;++D)
+            {
+                const float A=PI*.25f*D,R=D%2?14:29;
+                Stroke(U,V,U+R*FMath::Cos(A),V+R*FMath::Sin(A),N?Gold:Steel,3);
+            }
+            Box(U-3,V-3,6,6,N?Cream:Rim);
+        }
+        else
+        {
+            const bool FaceUp=Board.Fixed[I] || I==Selected || Progress==I+1;
+            const FString Mark=T==ETrial::Glass || (Board.Complement && FaceUp)?(N?FString::FromInt(N):FString()):FString(FaceUp?Marks[N]:TEXT("·"));
+            Label(Mark,U,V-22,40,Board.Fixed[I]?Gold:Ice,true);
+        }
+    }
+}
+
+void ACastleHUD::DrawCrown()
+{
+    if(!Sovereign || (Run.Room!=45 && Chapter!=7)) return;
+    const bool Ally=Chapter==7;
+    const bool Fall=!Ally && Run.Confronted;
+    const bool Play=Fighting && CastTime<1.22f;
+    const int32 Pos=Ally?FMath::Clamp(FMath::RoundToInt(X())-200,-600,600):BossX;
+    const auto Feet=Point(Pos,Ground(Run.Room,Pos));
+    const bool Flip=Pos<X();
+    const float U=Fall?1451.f:Play?721.f:0.f;
+    const float W=Fall?721.f:Play?714.f:719.f;
+    const float H=Ally?193:260;
+    const float Start=Feet.X-H*(Flip?.60f:.40f);
+    // The violin bow crosses the empty upper corner of the idle cell.
+    auto Strip=[&](float Top,float Height,float Width)
+    {
+        const float Left=Start+(Flip?H*(1-Width/W):0);
+        DrawTexture(Sovereign,PadX+Left*Scale,PadY+(Feet.Y-H*.96f+H*Top)*Scale,H*Scale*Width/W,H*Scale*Height,
+            (U+(Flip?Width:0))/2172.f,Top,(Flip?-Width:Width)/2172.f,Height,HitFlash>0?Dye(0xff91a2):FLinearColor::White);
+    };
+    if(!Fall && !Play){ Strip(0,.3f,609); Strip(.3f,.7f,W); }
+    else Strip(0,1,W);
+    if(!Fighting) return;
+    Label(TEXT("魔王    Fll"),800,55,29,Gold,true);
+    Box(487,99,626,10,Ink);
+    Box(490,102,620*BossHP/18.f,4,Rose);
+    if(Play)
+    {
+        for(int32 I=0;I<(BossHP<=12?2:1);++I)
+        {
+            const int32 At=I?-TargetX:TargetX;
+            const auto P=Point(At,Ground(45,At));
+            Box(P.X-96,0,192,P.Y,Rose,CastTime>=1.1f?.68f:.16f);
+            Box(P.X-96,P.Y-8,192,8,Rose);
+            Box(P.X-1,0,2,P.Y*FMath::Min(1.f,CastTime/1.12f),Cream);
+        }
+        if(BossHP<=6) for(int32 J=0;J<5;++J)
+        {
+            const auto P=Point(Xs[J],Ground(45,Xs[J]));
+            Box(P.X,P.Y-65,Xs[J+1]-Xs[J],65,Rose,.20f+CastTime*.18f);
+        }
+    }
+}

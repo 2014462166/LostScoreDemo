@@ -16,12 +16,12 @@ base = '/Game/LostScore/'
 folder = base + 'Art/Chapters/'
 maps = base + 'Maps/'
 V, R, C = u.Vector, u.Rotator, u.LinearColor
-names = ['Tower','Village','Vow','Chapel','Snow','City','Court']
+names = ['Tower','Village','Vow','Chapel','Snow','City','Court','Sanctuary']
 with open(os.path.join(project,'Source/LostScore/CastleRoute.h'), encoding='utf-8-sig') as f:
     route = f.read()
 chapters = re.findall(r'{TEXT\("(L_\w+)"\),TEXT.*?,(\d+),(\d+),TEXT',route)
 rooms = re.findall(r'{TEXT\("([^"]+)"\),(\d+),(\d+),{([0-4,]+)},.*?EFind::\w+,(\d+)}',route)
-assert len(chapters)==7 and len(rooms)==46
+assert len(chapters)==8 and len(rooms)==50
 
 def put(obj, prop, val):
     obj.set_editor_property(prop,val)
@@ -60,7 +60,7 @@ def prepare(ids):
     for i in range(16):
         make_sprite('Prop'+str(i),props,(i%4*313+3,i//4*313+1,306,308))
     for i in ids:
-        make_sprite(names[i],texture(names[i]))
+        if i<7: make_sprite(names[i],texture(names[i]))
     assert assets.save_directory(folder,True,True)
 
 def place(cls,label,x,depth,z):
@@ -138,19 +138,32 @@ def bake(ch):
             floor.set_actor_hidden_in_game(True)
             # Sprite extends 39 cm above the walkway including the ivy trim.
             tile=layer('Arcade_%02d_%d'%(i,j),'Paving',x,108,top-184,width+1,446)
-            colr=[(.72,.65,.84),(.50,.76,.67),(.92,.57,.55),(.41,.77,.86),(.78,.90,1),(.96,.81,.64),(.60,.60,.9)][ch]
+            colr=[(.72,.65,.84),(.50,.76,.67),(.92,.57,.55),(.41,.77,.86),(.78,.90,1),(.96,.81,.64),(.60,.60,.9),(.92,.88,.72)][ch]
             tile.get_component_by_class(u.PaperSpriteComponent).set_sprite_color(C(*colr,1))
         for prop,off,w,up in details.get(i,[]):
             h=heights[sum(off>=v for v in xs[1:-1])]
             layer('Story_%02d_%d'%(i,prop),'Prop'+str(prop),mid+off,-95,base_z+h+up+w*.45,w,w)
-        if i==int(last) and ch!=6:
+        if i==int(last) and ch<6:
             layer('Crossing','Prop13',mid+619,-40,base_z+heights[-1]+134,278,278)
-        if i==int(start) and ch!=0:
+        if i==int(start) and 0<ch<7:
             layer('Return','Prop13',mid-619,-40,base_z+heights[0]+134,278,278)
     assert lv.save_current_level()
     return [key,len(actors.get_all_level_actors())]
 
 def prepare_details():
+    for n,name in enumerate(('Arcadia','Sanctuary')):
+        info=texture(name)
+        for k in range(4):
+            rect=(k%2*836+3,k//2*470+3,830,464)
+            put(make_sprite('Shrine'+str(n*4+k),info,rect),'pixels_per_unreal_unit',.494)
+            if n==1 and k==3: make_sprite(name,info,rect)
+    info=texture('Spire')
+    for k,rect in enumerate(((138,0,348,570),(707,0,466,570),(80,572,464,672),(650,574,581,670))):
+        make_sprite('Pier'+str(k),info,rect)
+    texture('Sovereign')
+    if assets.does_asset_exist(folder+'S_Inset7') and assets.does_asset_exist(folder+'S_Tile3_2'):
+        assert assets.save_directory(folder,True,True)
+        return
     for n,name in enumerate(('Memory','Sanctums')):
         info=texture(name)
         for k in range(4):
@@ -207,7 +220,7 @@ def finish(ch):
         j=int(j)
         i=int(room)
         top=(1-int(rooms[i][2]))*1600+80*int(rooms[i][3].split(',')[j])
-        family=[-1,0,1,-1,2,3,3][ch]
+        family=[-1,0,1,-1,2,3,3,3][ch]
         if i in (1,12,13): family=3
         if i in (7,10,11): family=-1
         if family<0:
@@ -231,8 +244,10 @@ def finish(ch):
     assert lv.save_current_level()
 
 if __name__ == '__main__':
-    prepare(range(len(chapters)))
-    prepare_details()
+    if not all(assets.does_asset_exist(folder+'S_'+s) for s in (*names[:7],'Prop15','Paving')):
+        prepare(range(7))
+    if not assets.does_asset_exist(folder+'S_Shrine7') or not assets.does_asset_exist(folder+'S_Inset7'):
+        prepare_details()
     for chapter in range(len(chapters)):
         result=bake(chapter)
         if isinstance(result,list):

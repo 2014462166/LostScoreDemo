@@ -45,6 +45,8 @@ void ACastleHUD::BeginPlay()
     const FString CurrentMap=UGameplayStatics::GetCurrentLevelName(this,true);
     for(int32 C=0;C<UE_ARRAY_COUNT(Chapters);++C)
         if(CurrentMap==Chapters[C].Map) Chapter=C;
+    Persistent=FParse::Param(FCommandLine::Get(),TEXT("CastleJourney")) &&
+        !FParse::Param(FCommandLine::Get(),TEXT("CastleCheck")) && !GetWorld()->IsPlayInEditor();
     auto* Session=Cast<UCastleSession>(GetGameInstance());
     if(Session && Session->Traveling && Rooms[Session->Journey.Room].Chapter==Chapter)
     {
@@ -55,14 +57,17 @@ void ACastleHUD::BeginPlay()
     {
         Run.Room=Run.Home=Chapters[Chapter].First;
         Run.Spawn=-550;
+        if(Persistent && Chapter==0 && ResumeCamp()) return;
     }
     TArray<AActor*> PaintedSkies;
     UGameplayStatics::GetAllActorsWithTag(this,FName(TEXT("Skyline")),PaintedSkies);
     if(PaintedSkies.Num()) Skyline=Cast<APaperSpriteActor>(PaintedSkies[0]);
+    if(Chapter>=6) Sovereign=LoadObject<UTexture2D>(nullptr,TEXT("/Game/LostScore/Art/Chapters/T_Sovereign.T_Sovereign"));
     BuildRoom();
     Arrive(Run.Room,Run.Spawn);
     FollowCamera();
     EnableInput(PlayerOwner);
+    if(Persistent && Chapter==7) Checkpoint();
     auto Key=[this](FKey K,void (ACastleHUD::*Handler)())
     {
         auto& Binding=InputComponent->BindKey(K,IE_Pressed,this,Handler);
@@ -91,20 +96,25 @@ void ACastleHUD::Book() { ShowPanel(EPanel::Bag); }
 void ACastleHUD::Atlas() { ShowPanel(EPanel::Map); }
 void ACastleHUD::ShowPanel(EPanel NextPanel)
 {
+    if(Panel==EPanel::Story && NextPanel!=EPanel::Story) return;
+    if(Panel==EPanel::Puzzle && NextPanel!=EPanel::Puzzle) NextPanel=EPanel::Puzzle;
     const EPanel Wanted=Panel==NextPanel ? EPanel::Play : NextPanel;
     if (Wanted!=EPanel::Play && Panel==EPanel::Play && !PlayerOwner->SetPause(true)) return;
     if (Wanted==EPanel::Play && !PlayerOwner->SetPause(false)) return;
+    if(Panel==EPanel::Puzzle || Panel==EPanel::Story)
+        Run.Seconds[Chapter]+=float(FPlatformTime::Seconds()-PausedAt);
     Panel=Wanted;
+    if(Panel==EPanel::Puzzle || Panel==EPanel::Story) PausedAt=FPlatformTime::Seconds();
 }
 int32 ACastleHUD::Entries() const
 {
-    if (Tab==0) return int32(Run.Thread>0)+int32(Run.Medal>0)+Run.SongCount();
+    if (Tab==0) return int32(Run.Thread>0)+int32(Run.Medal>0)+Run.SongCount()+Run.Evidence();
     return Tab==1 ? 1 : 1+int32(Run.Looted[11]);
 }
-void ACastleHUD::LeftTab(){ if(Panel==EPanel::Bag){ Tab=(Tab+2)%3; Row=0; } }
-void ACastleHUD::RightTab(){ if(Panel==EPanel::Bag){ Tab=(Tab+1)%3; Row=0; } }
-void ACastleHUD::Previous(){ if(Panel==EPanel::Bag && Entries()) Row=(Row+Entries()-1)%Entries(); }
-void ACastleHUD::Next(){ if(Panel==EPanel::Bag && Entries()) Row=(Row+1)%Entries(); }
+void ACastleHUD::LeftTab(){ if(Panel==EPanel::Puzzle){ MoveCursor(-1,0); return; } if(Panel==EPanel::Bag){ Tab=(Tab+2)%3; Row=0; } }
+void ACastleHUD::RightTab(){ if(Panel==EPanel::Puzzle){ MoveCursor(1,0); return; } if(Panel==EPanel::Bag){ Tab=(Tab+1)%3; Row=0; } }
+void ACastleHUD::Previous(){ if(Panel==EPanel::Puzzle){ MoveCursor(0,-1); return; } if(Panel==EPanel::Bag && Entries()) Row=(Row+Entries()-1)%Entries(); }
+void ACastleHUD::Next(){ if(Panel==EPanel::Puzzle){ MoveCursor(0,1); return; } if(Panel==EPanel::Bag && Entries()) Row=(Row+1)%Entries(); }
 
 bool ACastleHUD::CloseTo(int32 PointX,float Radius) const
 {
@@ -124,7 +134,7 @@ int32 ACastleHUD::NearExit() const
 }
 void ACastleHUD::UseExit(int32 I)
 {
-    if(!Run.CanEnter(I)) return;
+    if(!Run.CanEnter(I) || !EnterPassage(I)) return;
     Run.Unlocked[I]=Run.Traversed[I]=true;
     const int32 Dest=Links[I].Other(Run.Room);
     const int32 Door=Links[I].At(Dest);
@@ -141,13 +151,16 @@ void ACastleHUD::Arrive(int32 Room,int32 Spawn)
             Session->Journey=Run;
             Session->Journey.Room=Room;
             Session->Journey.Spawn=Spawn;
-            Session->Journey.Home=Chapters[Rooms[Room].Chapter].First;
+            if(Rooms[Run.Home].Chapter!=Rooms[Room].Chapter)
+                Session->Journey.Home=Chapters[Rooms[Room].Chapter].First;
             Session->Traveling=true;
             const FString Path=FString(TEXT("/Game/LostScore/Maps/"))+Chapters[Rooms[Room].Chapter].Map;
             UGameplayStatics::OpenLevel(this,FName(*Path));
         }
         return;
     }
+    Fighting=false;
+    BossHP=18; CastTime=0; BossX=300; Warned=false;
     Run.Room=Room;
     Run.Visited[Room]=true;
     BeastHP=Run.Slain[Room]?0:3;
@@ -162,6 +175,8 @@ void ACastleHUD::Arrive(int32 Room,int32 Spawn)
 }
 void ACastleHUD::Interact()
 {
+    if(Panel==EPanel::Story){ Advance(); return; }
+    if(Panel==EPanel::Puzzle){ Choose(); return; }
     if (LoadingChapter || Panel!=EPanel::Play || Swing>0 || Hero->GetCharacterMovement()->IsFalling()) return;
     const auto& R=Rooms[Run.Room];
     if (CloseTo(R.Fire))
@@ -169,12 +184,16 @@ void ACastleHUD::Interact()
         Run.Home=Run.Room;
         Run.Rest();
         Pulse=.7f;
+        Checkpoint();
         Notify(Run.Room==8 ? (Run.Looted[5]?TEXT("抵达林缘 · 带回了《故乡》"):TEXT("抵达林缘 · 可以回村探索")) : TEXT("篝火已点亮  ·  生命、魔力与治愈次数已恢复"));
         return;
     }
+    if (UseTrial()) return;
     if (NearCache())
     {
+        if(R.Find==EFind::Score){ StartPuzzle(); return; }
         if(!Run.Collect()){ Notify(TEXT("治愈次数已满，露滴留在原处")); return; }
+        Checkpoint();
         switch(R.Find)
         {
         case EFind::Thread: Notify(TEXT("获得  ·  金丝线 × 1")); break;
@@ -226,6 +245,13 @@ void ACastleHUD::Strike()
             Notify(TEXT("裂纹后传来了风声"));
         }
     }
+    if(Fighting && InBlade(BossX))
+    {
+        if(CastTime<1.22f){ Notify(TEXT("魔冠在抵挡剑锋，弓落下时光芒才会熄灭")); return; }
+        HitFlash=.17f;
+        if(--BossHP<=0) FinishDuel();
+        return;
+    }
     if(BeastHP<=0 || !InBlade(R.Beast)) return;
     HitFlash=.17f;
     --BeastHP;
@@ -256,6 +282,7 @@ void ACastleHUD::Tick(float Dt)
     Super::Tick(Dt);
     if(!Hero || LoadingChapter || Panel!=EPanel::Play) return;
     Clock+=Dt;
+    Run.Seconds[Chapter]+=Dt;
     SceneBlend=FMath::Min(1.f,SceneBlend+Dt*2.6f);
     TitleAge+=Dt;
     FollowCamera();
@@ -276,10 +303,12 @@ void ACastleHUD::Tick(float Dt)
         if(!Hit && Swing<=.21f) Strike();
         if(Swing<=0) Hero->GetSprite()->SetHiddenInGame(false);
     }
+    if(Panel!=EPanel::Play) return;
+    CrownTick(Dt);
     const int32 Beast=Rooms[Run.Room].Beast;
     if(BeastHP>0 && Beast!=None)
     {
-        if(CloseTo(Beast,241)) Cycle=FMath::Fmod(Cycle+Dt,1.94f);
+        if(CloseTo(Beast,241)) Cycle=FMath::Fmod(Cycle+Dt,Trial(Run.Room)==ETrial::Watch?1.44f:1.94f);
         else Cycle=0;
         if(Cycle>=.75f && Cycle<=1.02f && CloseTo(Beast,175)) Damage();
     }
