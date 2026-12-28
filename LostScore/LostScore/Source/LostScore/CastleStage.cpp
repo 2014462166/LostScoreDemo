@@ -22,6 +22,8 @@ void ACastleHUD::BuildRoom()
         PP.AutoExposureApplyPhysicalCameraExposure=false;
         PP.bOverride_VignetteIntensity=true;
         PP.VignetteIntensity=.46f;
+        PP.bOverride_MotionBlurAmount=true;
+        PP.MotionBlurAmount=0;
         PP.bOverride_BloomIntensity=true;
         PP.BloomIntensity=.12f;
     }
@@ -74,7 +76,9 @@ void ACastleHUD::FollowCamera()
             if((Center(NextId)-Origin())*X()<=0) continue;
             if(Fighting || (Run.Room==45 && Run.Confronted)) break;
             Run.Traversed[I]=true;
+            ResetCombat();
             Run.Room=NextId;
+            RecordTime(true);
             Run.Visited[NextId]=true;
             BeastHP=Run.Slain[NextId]?0:3;
             HitFlash=Cycle=0;
@@ -82,17 +86,20 @@ void ACastleHUD::FollowCamera()
         }
     }
     int32 Min=Center(Run.Room),Max=Min;
-    for (const auto& R:Rooms) if(R.Chapter==Chapter && R.Row==Rooms[Run.Room].Row)
+    for(int32 I=0;I<RoomCount;++I) if(AdjacentFloor(Run.Room,I))
     {
-        Min=FMath::Min(Min,R.Col*Span);
-        Max=FMath::Max(Max,R.Col*Span);
+        Min=FMath::Min(Min,Center(I));
+        Max=FMath::Max(Max,Center(I));
     }
     if(Fighting || (Run.Room==45 && Run.Confronted)) Min=Max=Origin();
     FVector Loc=Hero->GetActorLocation();
     const double XPos=FMath::Clamp(Loc.X,double(Min-701),double(Max+701));
     if(XPos!=Loc.X) { Loc.X=XPos; Hero->SetActorLocation(Loc); }
     const float CamX=Min==Max?float(Min):FMath::Clamp(float(Loc.X),Min+60.f,Max-60.f);
-    const float Z=BaseZ(Run.Room)+342;
+    // Keep the hat in frame on the highest landing, without bobbing on normal steps.
+    const float LookUp=FMath::Clamp(float(Loc.Z-BaseZ(Run.Room)-503)*.63f,0.f,203.f);
+    const float Z=BaseZ(Run.Room)+342+(LiftEdge==INDEX_NONE?LookUp:
+        (BaseZ(Links[LiftEdge].Other(Run.Room))-BaseZ(Run.Room))*FMath::SmoothStep(0.f,1.f,LiftTime));
     Camera->SetActorLocation(FVector(CamX,2600,Z));
     if(Skyline)
     {
@@ -161,9 +168,11 @@ void ACastleHUD::BuildWings()
                 constexpr int32 Family[]={3,0,1,0,2,3,3,3};
                 Paint(FString::Printf(TEXT("Tile%d_%d"),Family[Chapter],(J+Id)%3),Off,108,Top-315,W+1,315,1.f);
             }
-            if(T==ETrial::Ascent) for(int32 J=0;J<4;++J)
+            const int32 Count=HasField(Id)?6:T==ETrial::Ascent?4:HasLoft(Id)?1:0;
+            for(int32 J=0;J<Count;++J)
             {
-                const FBeam B=Flight(Id,J);
+                const FBeam B=HasField(Id)?FieldStep(Id,J):T==ETrial::Ascent?Flight(Id,J):Loft(Id);
+                if(B.Top==80) continue; // Inlaid plate on an existing stone terrace.
                 auto* Beam=NewObject<UBoxComponent>(this);
                 Beam->SetBoxExtent(FVector(B.Width*.5,100,6));
                 Beam->SetWorldLocation(FVector(Mid+B.X,0,BaseZ(Id)+B.Top-6));
@@ -172,16 +181,46 @@ void ACastleHUD::BuildWings()
                 Beam->RegisterComponent();
                 BeamsInRoom.Add(Beam);
             }
-            if(SiteOf(Id)>=7 || District(Id)%3!=1)
-                Insets.Add(Id,Load(FString::Printf(TEXT("Shrine%d"),SiteOf(Id)>=7?7:Chapter)));
+            if(HasField(Id))
+            {
+                // Support the silhouette with the chapter's own masonry.
+                constexpr int32 Stone[]={3,0,1,0,2,3,3,3};
+                for(int32 J=0;J<6;++J)
+                {
+                    const auto B=FieldStep(Id,J);
+                    if(B.Top==80) continue;
+                    const auto Kind=FieldKind(Id);
+                    const bool Pier=Kind==EField::Hearth || Kind==EField::Sluice || Kind==EField::Mirror;
+                    if(Pier && (FieldGoal(Id)&(1<<J)))
+                    {
+                        // Recessed buttresses are behind the walkable plane.
+                        const float Height=B.Top+BaseZ(Id)-Ground(Id,B.X);
+                        if(Height>114) Paint(Kind==EField::Hearth?TEXT("Pier1"):TEXT("Pier2"),B.X,-202,
+                            BaseZ(Id)+B.Top-Height-24,B.Width*1.18f,Height+19,.64f);
+                    }
+                    Paint(FString::Printf(TEXT("Tile%d_%d"),Stone[Chapter],(J+Id)%3),B.X,-50,
+                        BaseZ(Id)+B.Top-35,B.Width,35,.9f);
+                }
+            }
+            if(SiteOf(Id)>=7)
+            {
+                const int32 Interior[]={0,2,4,5,6,7,1,7};
+                if(T==ETrial::Vault) Insets.Add(Id,Load(TEXT("Shrine7")));
+                else if(Branch(Chapter,District(Id)).Depth(SiteOf(Id))==2)
+                    Insets.Add(Id,Load(FString::Printf(TEXT("Inset%d"),Interior[Chapter])));
+                else Insets.Add(Id,Load(FString::Printf(TEXT("Shrine%d"),Chapter)));
+                if(T==ETrial::Cache) Paint(TEXT("Pier3"),0,-145,Ground(Id,0)-12,328,378,1.f);
+                if(T==ETrial::Landing) Paint(TEXT("Pier1"),350,-151,Ground(Id,350)-15,300,391,.93f);
+            }
+            else if(District(Id)%3!=1)
+                Insets.Add(Id,Load(FString::Printf(TEXT("Shrine%d"),Chapter)));
             else if(District(Id)==4 && Chapter!=7)
             {
                 constexpr int32 Interior[]={1,2,4,5,6,7,1,7};
                 Insets.Add(Id,Load(FString::Printf(TEXT("Inset%d"),Interior[Chapter])));
             }
-            const int32 Sign=Direction(District(Id));
             if(T==ETrial::Rest || T==ETrial::Shrine)
-                Paint(TEXT("Pier1"),(T==ETrial::Rest?-604:575)*Sign,-175,BaseZ(Id)+70,336,438,.89f);
+                Paint(TEXT("Pier1"),T==ETrial::Rest?-610:610,-175,BaseZ(Id)+70,336,438,.89f);
             if(T==ETrial::Stars || T==ETrial::Glass || T==ETrial::Bells || T==ETrial::Vault || T==ETrial::Shrine)
             {
                 const int32 Prop[]={3,15,5,9,11,12,13,8};
@@ -190,11 +229,12 @@ void ACastleHUD::BuildWings()
                 Paint(Focus,0,-135,Ground(Id,0)-10,T==ETrial::Shrine?284:265,T==ETrial::Shrine?422:283,1.f);
             }
             if(T==ETrial::Watch || T==ETrial::Bells || T==ETrial::Rest)
-                Paint(TEXT("Pier2"),385*Sign,-310,Ground(Id,385*Sign)-25,236,352,.66f);
+                Paint(TEXT("Pier2"),385,-310,Ground(Id,385)-25,236,352,.66f);
         }
         else if(Id==Anchor(Chapter) || Id==Chapters[Chapter].Last)
         {
-            if(Id==Anchor(Chapter)) Paint(TEXT("Pier1"),495,-220,Ground(Id,495)-15,375,477,.95f);
+            const int32 Gate=Id==Anchor(Chapter)?610:-610;
+            Paint(TEXT("Pier1"),Gate,-220,Ground(Id,Gate)-15,375,477,.95f);
             if(Id!=45) Insets.Add(Id,Load(FString::Printf(TEXT("Shrine%d"),Chapter)));
         }
         else if(Id==Chapters[Chapter].First)

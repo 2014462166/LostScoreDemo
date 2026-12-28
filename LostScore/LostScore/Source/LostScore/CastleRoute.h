@@ -3,8 +3,8 @@
 
 namespace Castle
 {
-enum class EFind : uint8 { None, Dew, Thread, Medal, Score, Ward };
-enum class EDoor : uint8 { Open, Cracked, Ladder, Sluice };
+enum class EFind : uint8 { None, Dew, Thread, Medal, Score, Ward, Relic };
+enum class EDoor : uint8 { Open, Cracked, Ladder, Sluice, Lift, Seal };
 struct FRoom
 {
     const TCHAR* Name;
@@ -102,7 +102,7 @@ inline constexpr FPassage CoreLinks[] = {
     {3,0,7,-619,EDoor::Cracked},
     {7,619,10,-619},
     {10,619,11,-619},
-    {11,619,8,369,EDoor::Sluice},
+    {11,619,4,-610,EDoor::Sluice},
     {8,619,14,-619},
     {14,619,15,-619},
     {15,619,16,-619},
@@ -147,7 +147,7 @@ inline int32 Center(int32 Id) { return Rooms[Id].Col*Span; }
 inline int32 BaseZ(int32 Id) { return (1-Rooms[Id].Row)*1600; }
 inline bool Corridor(const FPassage& L)
 {
-    return Rooms[L.A].Chapter==Rooms[L.B].Chapter && Rooms[L.A].Row==Rooms[L.B].Row;
+    return AdjacentFloor(L.A,L.B);
 }
 inline constexpr int32 Xs[] = {-740,-450,-150,150,450,740};
 inline int32 Ground(int32 Room, float X)
@@ -176,16 +176,50 @@ inline int32 CacheHeight(int32 Id)
     return Ground(Id,Rooms[Id].Cache);
 }
 #include "CastleBoard.h"
+#include "CastleArms.h"
+#include "CastleField.h"
+// Keep optional memory shrines away from existing pickups, exits and enemies.
+inline int32 MemorySpot(int32 Id)
+{
+    if(Id>=CoreRooms || Id==45 || Id==49 || Rooms[Id].Find==EFind::Score) return None;
+    const auto& R=Rooms[Id];
+    // The four-way village junction has a hatch at the center.
+    if(Id==4) return 185;
+    for(int32 X:{0,300,-300,560,-560,100,-100})
+    {
+        if(FMath::Abs(R.Fire-X)<200 || FMath::Abs(R.Beast-X)<265 || FMath::Abs(R.Cache-X)<200) continue;
+        bool Free=true;
+        for(int32 K=0;K<Edges;++K)
+            if(Links[K].Touches(Id) && !Corridor(Links[K]) && FMath::Abs(Links[K].At(Id)-X)<200)
+                Free=false;
+        if(Free) return X;
+    }
+    return None;
+}
 struct FJourney
 {
+    FArmory Gear;
     static constexpr int32 MaxHeals = 3;
     int32 Room=0, Home=0, HP=100, MP=60, Charges=MaxHeals, Thread=0, Medal=0;
     bool Visited[RoomCount]={}, Looted[RoomCount]={}, Slain[RoomCount]={};
     bool Unlocked[Edges]={}, Traversed[Edges]={};
+    uint8 Stages[RoomCount]={}, Waves[RoomCount]={}, Lamps[RoomCount]={};
+    uint8 Devices[RoomCount]={};
+    bool Feathers[RoomCount]={};
+    float ActiveSeconds[RoomCount]={};
     int32 Spawn=-550;
     bool Solved[RoomCount]={};
     bool Allied=false, Confronted=false;
     float Seconds[UE_ARRAY_COUNT(Chapters)]={};
+    bool OnMap(int32 Id) const
+    {
+        return Rooms[Id].Chapter==Rooms[Room].Chapter && Visited[Id];
+    }
+    bool OnMapEdge(int32 Edge) const
+    {
+        const auto& L=Links[Edge];
+        return Traversed[Edge] && OnMap(L.A) && OnMap(L.B);
+    }
     int32 Evidence() const
     {
         int32 N=0;
@@ -193,22 +227,64 @@ struct FJourney
         return N;
     }
     bool CanPersuade() const { return Evidence()==5; }
-    bool Complete(int32 C) const { return Solved[Wing(C,Districts-1,6)]; }
+    int32 Lit(int32 C) const
+    {
+        int32 N=0;
+        for(int32 D=0;D<Districts;++D) if(Solved[Wing(C,D,6)]) ++N;
+        return N;
+    }
+    bool Complete(int32 C) const { return Lit(C)==Districts; }
     bool Cleared(int32 Id) const
     {
         switch(Trial(Id))
         {
-            case ETrial::Ascent: return Looted[Id];
-            case ETrial::Watch: return Slain[Id];
+            case ETrial::Cache: case ETrial::Ascent: return Looted[Id];
+            case ETrial::Watch: return Slain[Id] && Solved[Id];
             case ETrial::Rest: return true;
             default: return Solved[Id];
         }
     }
+    int32 BranchMissing(int32 Id) const
+    {
+        const int32 C=Rooms[Id].Chapter,D=District(Id);
+        const auto B=Branch(C,D);
+        const bool Deep=SiteOf(Id)==B.Deep();
+        if(!Cleared(Wing(C,D,7))) return Wing(C,D,7);
+        for(int32 X=2;X<=(Deep?B.ForkX:4);++X)
+            if(!Cleared(Wing(C,D,7+X))) return Wing(C,D,7+X);
+        const int32 Last=Wing(C,D,12);
+        return Deep && !Cleared(Last)?Last:INDEX_NONE;
+    }
+    // A keepsake from this district can stand in for one ordinary mark.
+    // Required marks are checked separately and cannot be bought off.
+    int32 MarksNeeded(int32 Id) const
+    {
+        return Quota(Id)-int32(Looted[Wing(Rooms[Id].Chapter,District(Id),13)]);
+    }
     int32 Missing(int32 Id) const
     {
         const int32 First=Id-SiteOf(Id);
-        for(int32 I=First+1;I<First+6;++I) if(!Cleared(I)) return I;
-        return INDEX_NONE;
+        int32 Count=0,MissingId=INDEX_NONE;
+        for(int32 S=1;S<=5;++S)
+        {
+            if(Cleared(First+S)) ++Count;
+            else if(Mandatory(Id)&(1<<S)) return First+S;
+            else if(MissingId==INDEX_NONE) MissingId=First+S;
+        }
+        return Count>=MarksNeeded(Id)?INDEX_NONE:MissingId;
+    }
+    int32 CompleteMarks(int32 Id) const
+    {
+        int32 N=0;
+        const int32 W=Id-SiteOf(Id);
+        for(int32 J=1;J<=5;++J) if(Cleared(W+J)) ++N;
+        return N;
+    }
+    int32 RelicCount() const
+    {
+        int32 N=0;
+        for(int32 I=OriginalRooms;I<RoomCount;++I) if(Looted[I] && Rooms[I].Find==EFind::Relic) ++N;
+        return N;
     }
     int32 SongCount() const
     {
@@ -216,18 +292,31 @@ struct FJourney
         for(int32 I=0;I<RoomCount;++I) if(Looted[I] && Rooms[I].Find==EFind::Score) ++Result;
         return Result;
     }
+    int32 Plumes() const
+    {
+        int32 N=0;
+        for(int32 C=0;C<8;++C)
+            for(int32 D:{0,4}) N+=int32(Feathers[Wing(C,D)]);
+        return N;
+    }
     bool Heal()
     {
         if (HP<=0 || HP>=100 || Charges==0) return false;
         --Charges;
-        HP=FMath::Min(100,HP+40);
+        HP=FMath::Min(100,HP+40+Plumes());
         return true;
     }
     bool CanEnter(int32 Edge) const
     {
         const auto& L=Links[Edge];
-        return L.Touches(Room) && (Unlocked[Edge] || L.Kind==EDoor::Open ||
-            (Room==L.A && (L.Kind==EDoor::Ladder || L.Kind==EDoor::Sluice)));
+        if(!L.Touches(Room)) return false;
+        if(L.Kind==EDoor::Seal)
+        {
+            if(Room==L.B) return true; // Backtrack even from a migrated save.
+            return Solved[L.A] && (L.B>=CoreRooms || Complete(Rooms[L.A].Chapter));
+        }
+        return Unlocked[Edge] || L.Kind==EDoor::Open || L.Kind==EDoor::Lift ||
+            (Room==L.A && (L.Kind==EDoor::Ladder || L.Kind==EDoor::Sluice));
     }
     void Rest()
     {

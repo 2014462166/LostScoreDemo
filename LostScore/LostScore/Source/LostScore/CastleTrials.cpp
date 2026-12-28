@@ -12,7 +12,12 @@ bool ACastleHUD::EnterPassage(int32 I)
         Notify(FString::Printf(TEXT("门印未解  ·  %s 的高拱通往六座圣龛"),Rooms[Anchor(Chapter)].Name));
         return false;
     }
-    if(SiteOf(Id)==6 && !Run.Solved[Id]) { Notify(TEXT("圣龛尚未点亮")); return false; }
+
+    if(Rooms[Dest].Chapter>Chapter && Chapter<6 && !Run.Gear.Has(Chapter+1))
+    {
+        StartGuardian(Chapter+1);
+        return false;
+    }
     if(Rooms[Dest].Chapter!=Chapter)
         UE_LOG(LogTemp,Display,TEXT("CastlePlaytime %s %.1f gameplay seconds"),Chapters[Chapter].Map,Run.Seconds[Chapter]);
     return true;
@@ -24,7 +29,7 @@ bool ACastleHUD::UseTrial()
     if(Fighting) return true;
     if(Id==45 && CloseTo(0,135))
     {
-        if(!Run.Complete(6)){ Notify(TEXT("守卫庭院的高拱通往六座圣龛")); return true; }
+        if(!Run.Complete(6)){ Notify(TEXT("铜环之门的高拱通往六座圣龛")); return true; }
         if(Run.Confronted) { Speak(Run.Allied?3:2); return true; }
         if(!Warned)
         {
@@ -37,54 +42,84 @@ bool ACastleHUD::UseTrial()
     }
     if(Id==49 && CloseTo(0,135))
     {
-        if(Run.Allied && Run.Complete(7)) Speak(4);
-        else Notify(TEXT("王印仍在  ·  南渠水门的高拱通往民会"));
+        if(Run.Allied && Run.Complete(7))
+        {
+            if(Run.Solved[Id]) Speak(4);
+            else StartPuzzle();
+        }
+        else Notify(TEXT("王印仍在  ·  万民钟楼的高拱通往民会"));
         return true;
     }
     if(Id<CoreRooms || !CloseTo(0,115)) return false;
     const ETrial T=Trial(Id);
-    if(T==ETrial::Stars || T==ETrial::Glass || T==ETrial::Bells)
+    if(T==ETrial::Ascent || T==ETrial::Watch) return false;
+    if(Run.Cleared(Id) && (T!=ETrial::Rest || Run.Solved[Id]))
     {
-        if(!Run.Solved[Id]) StartPuzzle();
+        if(T==ETrial::Shrine || T==ETrial::Vault) Speak(T==ETrial::Shrine?5:6);
         else Notify(TEXT("印记已亮"));
         return true;
     }
-    if(T!=ETrial::Shrine && T!=ETrial::Vault) return false;
-    const int32 Missing=T==ETrial::Vault?(Run.Cleared(Id-1)?INDEX_NONE:Id-1):Run.Missing(Id);
+    const int32 Missing=T==ETrial::Shrine?Run.Missing(Id):
+        (T==ETrial::Vault || T==ETrial::Cache)?Run.BranchMissing(Id):INDEX_NONE;
     if(Missing!=INDEX_NONE)
     {
-        Notify(FString(TEXT("尚缺印记  ·  "))+Rooms[Missing].Name);
+        Notify(FString::Printf(TEXT("尚缺印记  ·  %s"),SiteName(Missing)));
         return true;
     }
-    Run.Solved[Id]=true;
-    Speak(T==ETrial::Shrine?5:6);
+    if(HasField(Id))
+    {
+        if(Run.Devices[Id]!=FieldGoal(Id))
+        {
+            Notify(FString(FieldName(FieldKind(Id)))+TEXT("  ·  高处的机关仍在运转"));
+            return true;
+        }
+        if(T!=ETrial::Vault){ FinishSite(); return true; }
+    }
+    StartPuzzle();
     return true;
+}
+
+void ACastleHUD::PrepareRound()
+{
+    BoardRoom=Run.Room;
+    const int32 Stage=Run.Stages[BoardRoom];
+    Board.Prepare(BoardRoom,Stage);
+    if(Board.Kind==ETrial::Landing) PathBoard.Prepare(1207+31*BoardRoom+Stage);
+    Cursor=Progress=0;
+    Selected=-1;
 }
 
 void ACastleHUD::StartPuzzle()
 {
-    if(BoardRoom!=Run.Room)
-    {
-        BoardRoom=Run.Room;
-        Board.Prepare(BoardRoom);
-        Cursor=Progress=0;
-        Selected=-1;
-    }
+    if(BoardRoom!=Run.Room) PrepareRound();
     ShowPanel(EPanel::Puzzle);
 }
 void ACastleHUD::MoveCursor(int32 Dx,int32 Dy)
 {
-    if(Board.Kind==ETrial::Archive) Cursor=(Cursor+Dx+Dy+3)%3;
+    RecordTime(true);
+    if(Board.Kind==ETrial::Landing)
+    {
+        if(PathBoard.Move(Dx,Dy)) FinishRound();
+    }
+    else if(Board.Kind==ETrial::Hearing){ Cursor=(Cursor+Dx+Dy+5)%5; Progress=0; }
+    else if(Board.Kind==ETrial::Archive) Cursor=(Cursor+Dx+Dy+3)%3;
     else Cursor=(Cursor+Dx+4)%4+4*((Cursor/4+Dy+4)%4);
 }
 void ACastleHUD::Choose()
 {
-    if(Board.Kind==ETrial::Archive)
+    if(Board.Kind==ETrial::Landing)
+    {
+        if(PathBoard.Length>1) --PathBoard.Length;
+        return;
+    }
+    if(Board.Kind==ETrial::Hearing)
+    {
+        if(Cursor!=Testimony[Run.Stages[Run.Room]/2]) { Progress=1; return; }
+    }
+    else if(Board.Kind==ETrial::Archive)
     {
         Progress=Cursor==Board.Phrase[Progress]?Progress+1:0;
         if(Progress<6) return;
-        Run.Collect();
-        Notify(FString::Printf(TEXT("应答  ·  《%s》"),Chapters[Chapter].Song));
     }
     else
     {
@@ -101,40 +136,91 @@ void ACastleHUD::Choose()
             Selected=-1;
         }
         if(!Board.Done()) return;
-        Run.Solved[Run.Room]=true;
-        Notify(FString(Rooms[Run.Room].Name)+TEXT("  ·  印记已亮"));
     }
-    Pulse=.7f;
+    FinishRound();
+}
+
+void ACastleHUD::FinishRound()
+{
+    const int32 Id=Run.Room;
+    if(++Run.Stages[Id]<Rounds(Id))
+    {
+        PrepareRound();
+        Checkpoint();
+        return;
+    }
+    Run.Stages[Id]=0;
     BoardRoom=-1;
     ShowPanel(EPanel::Puzzle);
+    FinishSite();
+}
+
+void ACastleHUD::FinishSite()
+{
+    const int32 Id=Run.Room;
+    if(Run.Solved[Id]) return;
+    Pulse=.7f;
+    Run.Solved[Id]=true;
+    const auto T=Trial(Id);
+    if(Id==49) Speak(4);
+    else if(T==ETrial::Shrine || T==ETrial::Vault)
+        Speak(T==ETrial::Shrine?5:6);
+    else if(T==ETrial::Cache || T==ETrial::Ascent || Rooms[Id].Find==EFind::Score)
+    {
+        Run.Collect();
+        if(T==ETrial::Cache)
+        {
+            const int32 Altar=Wing(Chapter,District(Id),6);
+            Notify(FString(Rooms[Id].Name)+(Run.Solved[Altar]?TEXT("  ·  遗物已收藏"):TEXT("  ·  可抵本区一枚普通印记")));
+        }
+        else if(T==ETrial::Ascent) Notify(TEXT("悬梁点亮  ·  旧钟铜片 × 1"));
+        else Notify(FString::Printf(TEXT("应答  ·  《%s》"),Chapters[Chapter].Song));
+    }
+    else if(T==ETrial::Rest || T==ETrial::Archive)
+    {
+        ++Run.Thread;
+        Run.MP=60;
+        Notify(TEXT("追忆完成  ·  金丝线 × 1，魔力已恢复"));
+    }
+    else Notify(FString(SiteName(Id))+TEXT("  ·  印记已亮"));
+    if(SiteOf(Id)>=1 && SiteOf(Id)<=5 && Run.CompleteMarks(Id)==5)
+    {
+        Run.Thread+=2;
+        Run.MP=60;
+        Notify(TEXT("五印共鸣  ·  金丝线 × 2，魔力恢复"));
+    }
+    ReportTime();
     Checkpoint();
 }
 void ACastleHUD::FinishDuel()
 {
     Fighting=false;
     Run.Confronted=true;
+    Run.Gear.Grant(Lyre);
     Run.Allied=Run.CanPersuade();
     Swing=0;
-    Hero->GetSprite()->SetHiddenInGame(false);
+    Hero->GetSprite()->SetHiddenInGame(Run.Gear.Equipped!=0 && Rig && Relics);
     Speak(Run.Allied?3:2);
 }
 void ACastleHUD::CrownTick(float Dt)
 {
     if(!Fighting) return;
+    if(Frozen>0) return;
+    if(Guardian){ GuardianTick(Dt); return; }
     CastTime+=Dt;
     if(CastTime>=1.12f && !Struck)
     {
         Struck=true;
         const bool Pillar=FMath::Abs(X()-TargetX)<96;
-        const bool Echo=BossHP<=12 && FMath::Abs(X()+TargetX)<96;
-        const bool Sweep=BossHP<=6 && Hero->GetActorLocation().Z-Ground(45,X())<155;
+        const bool Echo=BossHP<=Arms[Lyre].Life*2/3 && FMath::Abs(X()+TargetX)<96;
+        const bool Sweep=BossHP<=Arms[Lyre].Life/3 && Hero->GetActorLocation().Z-Ground(45,X())<155;
         if(Pillar || Echo || Sweep) Damage();
         if(!Fighting) return;
     }
     if(CastTime>=2.65f)
     {
         CastTime=0; Struck=false;
-        if(BossHP<=12) BossX=-BossX;
+        if(BossHP<=Arms[Lyre].Life*2/3) BossX=-BossX;
         TargetX=FMath::RoundToInt(X());
     }
 }
@@ -192,11 +278,17 @@ void ACastleHUD::Advance()
 {
     if(CastleLine(Dialogue,Line+1)){ ++Line; return; }
     ShowPanel(EPanel::Story);
+    if(Dialogue>=2 && Dialogue<=4 && !Run.Solved[Run.Room])
+    {
+        Run.Solved[Run.Room]=true;
+        ReportTime();
+    }
     if(Dialogue>=5 || Dialogue==1) Checkpoint();
     if(Dialogue==1)
     {
         NoticeTime=0;
         Fighting=true;
+        BossHP=Arms[Lyre].Life;
         Struck=false;
         CastTime=0;
         TargetX=FMath::RoundToInt(X());

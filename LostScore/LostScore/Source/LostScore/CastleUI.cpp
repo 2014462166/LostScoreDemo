@@ -6,6 +6,7 @@
 #include "Engine/Font.h"
 #include "GameFramework/PlayerController.h"
 #include "PaperCharacter.h"
+#include "GameFramework/CharacterMovementComponent.h"
 #include "Engine/GameViewportClient.h"
 #include "UnrealClient.h"
 
@@ -185,6 +186,7 @@ void ACastleHUD::DrawSite(int32 Id)
             Box(U-2,G.Y+5,4,4,Cream);
         }
     }
+    DrawField(Id);
     DrawTrials(Id);
     if(Id==4 || Id==30)
     {
@@ -206,7 +208,58 @@ void ACastleHUD::DrawSite(int32 Id)
             Stroke(G.X+4,G.Y-32,G.X-9,G.Y-42,Gold,2);
             Stroke(G.X-9,G.Y-42,G.X+5,G.Y-63,Gold,1);
         }
-        else if(Id==Run.Room && Run.CanEnter(I))
+        else if(Shaft(L))
+        {
+            const bool Open=Run.CanEnter(I);
+            if(!Open) continue;
+            const int32 Dir=Rooms[L.Other(Id)].Row>R.Row?1:-1;
+            const float U=G.X, V=G.Y;
+            const bool Ladder=L.Kind==EDoor::Ladder || L.Kind==EDoor::Cracked;
+            const uint32 Tone=(IsSideRoom(L.A) || IsSideRoom(L.B))?Ice:Gold;
+            const float Rail=Ladder?23.f:49.f;
+            for(int32 Side:{-1,1})
+            {
+                const float A=U+Side*Rail;
+                const float End=Dir>0?V+235:V-810;
+                Stroke(A,V,A,End,Ink,5);
+                Stroke(A,V,A,End,Tone,1);
+                Box(A-3,V-5,6,6,Tone);
+            }
+            if(Ladder)
+                for(int32 J=1;J<=(Dir>0?10:34);++J)
+                    Stroke(U-Rail,V+Dir*J*23,U+Rail,V+Dir*J*23,Tone,2);
+            Box(U-60,V-6,120,10,Ink);
+            Box(U-60,V-6,120,3,Tone);
+            const float Mark=V-214+(Open?Bob:0);
+            if(Open)
+            {
+                for(int32 J=0;J<2;++J) for(int32 Side:{-1,1})
+                {
+                    const float Tip=Mark+Dir*J*10;
+                    Stroke(U,Tip,U+Side*11,Tip-Dir*7,Ink,5);
+                    Stroke(U,Tip,U+Side*11,Tip-Dir*7,Tone,2);
+                }
+            }
+            else
+            {
+                Box(U-8,Mark-4,16,13,Steel);
+                Box(U-3,Mark,6,6,Gold);
+                Stroke(U-5,Mark-4,U,Mark-12,Gold);
+                Stroke(U,Mark-12,U+5,Mark-4,Gold);
+            }
+        }
+        else if(L.Kind==EDoor::Sluice && Id>=CoreRooms)
+        {
+            const bool Open=Run.Unlocked[I];
+            for(int32 J=-2;J<=2;++J)
+            {
+                const float V=G.Y-(Open?159:0);
+                Stroke(G.X+J*15,V,G.X+J*15,V-181,Steel,5);
+                Stroke(G.X+J*15+2,V,G.X+J*15+2,V-181,Gold,1);
+            }
+            if(Run.CanEnter(I)) Flare(G.X,G.Y-104+Bob,19,Gold);
+        }
+        else if(Id==Run.Room && (Run.CanEnter(I) || (L.Kind==EDoor::Seal && L.A==Id)))
         {
             const float U=G.X, V=G.Y-127+Bob;
             for(int32 D:{-1,1})
@@ -225,13 +278,13 @@ void ACastleHUD::DrawSite(int32 Id)
     if(!Run.Looted[Id] && R.Cache!=None)
     {
         const auto F=Point(DX+R.Cache,CacheHeight(Id)+46);
-        Icon(R.Find==EFind::Score?6:int32(R.Find),F.X-18,F.Y-18+Bob,36);
+        Icon(R.Find==EFind::Score?6:R.Find==EFind::Relic?3:int32(R.Find),F.X-18,F.Y-18+Bob,36);
         Stroke(F.X-5,F.Y-26+Bob,F.X+5,F.Y-26+Bob,Gold,1);
         Stroke(F.X,F.Y-33+Bob,F.X,F.Y-19+Bob,Cream,1);
     }
     if(Id!=Run.Room && !Run.Slain[Id] && R.Beast!=None)
     {
-        const auto B=At(R.Beast,0);
+        const auto B=At(BeastPosition(Id),0);
         Icon(0,B.X-52,B.Y-100+Bob,104);
     }
 }
@@ -243,11 +296,35 @@ void ACastleHUD::PaintWorld()
     const float Unit=(Point(100,0).X-Point(0,0).X)/100;
     const float Bob=4*FMath::Sin(Clock*3);
     Weather();
-    for(int32 J=0;J<RoomCount;++J)
-        if(Rooms[J].Chapter==Chapter && Rooms[J].Row==R.Row && FMath::Abs(Rooms[J].Col-R.Col)<=1) DrawSite(J);
-    if(BeastHP>0 && R.Beast!=None)
+    if(LiftEdge!=INDEX_NONE)
     {
-        const auto B=Point(R.Beast,Ground(Id,R.Beast));
+        const float Shroud=FMath::Sin(PI*LiftTime);
+        Box(0,0,1600,900,Ink,.42f*Shroud);
+        for(int32 Side:{-1,1})
+        {
+            const float U=P.X+Side*71;
+            Stroke(U,0,U,900,Ink,6);
+            Stroke(U,0,U,900,Gold,1.5f);
+            for(int32 K=-1;K<12;++K)
+            {
+                const float Z=K*90+FMath::Fmod(float(Hero->GetActorLocation().Z),90.f);
+                Box(U-3,Z-4,6,8,Cream);
+            }
+        }
+        DrawArmory(P,Unit);
+        Box(P.X-83,P.Y+88,166,14,Ink);
+        Box(P.X-83,P.Y+88,166,3,Gold);
+        Ornament(P.X,P.Y+99,72,1);
+        return;
+    }
+    for(int32 J=0;J<RoomCount;++J)
+        if(AdjacentFloor(Id,J) && FMath::Abs(Rooms[J].Col-R.Col)<=1) DrawSite(J);
+    if(FXTime>0 && Skill==2) PaintStrike(Unit);
+    if(BeastHP>0 && Trial(Id)==ETrial::Watch) DrawWatch();
+    else if(BeastHP>0 && R.Beast!=None)
+    {
+        const int32 Enemy=BeastPosition(Id);
+        const auto B=Point(Enemy,Ground(Id,Enemy));
         if(Cycle>.12f && Cycle<1.03f)
         {
             const float Height=Cycle<.75f?4:58;
@@ -259,11 +336,13 @@ void ACastleHUD::PaintWorld()
                 Stroke(U,B.Y-Height,U+6,B.Y,0xbf3356,4);
             }
         }
-        Icon(0,B.X-52+HitFlash*66,B.Y-100+Bob,104,X()<R.Beast);
+        Icon(0,B.X-52+HitFlash*66,B.Y-100+Bob,104,X()<Enemy);
         for(int32 J=0;J<3;++J) Box(B.X-33+J*23,B.Y-116,20,6,J<BeastHP?Rose:Steel);
     }
     DrawCrown();
-    if(Swing>0)
+    DrawGuardian();
+    DrawArmory(P,Unit);
+    if(Swing>0 && !Run.Gear.Equipped)
     {
         const float T=1-Swing/.34f;
         const int32 I=FMath::Clamp(int32(T*8),0,7);
@@ -303,35 +382,43 @@ void ACastleHUD::PaintBook()
     Frame(264,126,1072,648);
     Label(TEXT("菲比的背包"),320,167,40,Gold);
     Label(Chapters[Chapter].Number,1170,178,22,Muted);
-    const TCHAR* Tabs[]={TEXT("材料"),TEXT("武器"),TEXT("技能")};
-    for(int32 I=0;I<3;++I)
+    const TCHAR* Tabs[]={TEXT("材料"),TEXT("武器"),TEXT("技能"),TEXT("遗物")};
+    for(int32 I=0;I<4;++I)
     {
-        Box(318+I*322,249,316,58,I==Tab?0x31414a:Night);
-        if(I==Tab) Box(318+I*322,303,316,4,Gold);
-        Label(Tabs[I],476+I*322,262,27,I==Tab?Gold:Muted,true);
+        Box(318+I*242,249,236,58,I==Tab?0x31414a:Night);
+        if(I==Tab) Box(318+I*242,303,236,4,Gold);
+        Label(Tabs[I],436+I*242,262,27,I==Tab?Gold:Muted,true);
     }
+    if(Tab==1){ DrawGearPage(); return; }
     struct FItem { int32 Symbol; FString Name, Amount, Info, Hint; };
     TArray<FItem> Items;
     if(Tab==0)
     {
         for(int32 C=1;C<=5;++C) if(Run.Solved[Wing(C,3,8)])
             Items.Add({3,Proofs[C-1],TEXT("1"),Chapters[C].Name,FString::Printf(TEXT("王令物证   %d / 5"),Run.Evidence())});
+        if(Run.Plumes()) Items.Add({5,TEXT("白塔羽片"),FString::FromInt(Run.Plumes()),TEXT("每一片都让治愈多恢复一点生命。"),TEXT("营火高台  ·  追忆")});
         if(Run.Thread) Items.Add({2,TEXT("金丝线"),FString::FromInt(Run.Thread),TEXT("从荆棘中抽出的金色细线。"),TEXT("材料  ·  采集或击败荆棘兽获得")});
         if(Run.Medal) Items.Add({3,TEXT("旧钟铜片"),FString::FromInt(Run.Medal),TEXT("边缘刻着褪色的音符。"),TEXT("材料  ·  旧村遗物")});
         for(int32 J=0;J<RoomCount;++J) if(Run.Looted[J] && Rooms[J].Find==EFind::Score)
             Items.Add({6,FString::Printf(TEXT("乐章《%s》"),Chapters[Rooms[J].Chapter].Song),TEXT("1"),Chapters[Rooms[J].Chapter].Name,TEXT("应答  ·  已记录")});
     }
-    if(Tab==1) Items.Add({4,TEXT("骑士长剑"),TEXT("装备中"),TEXT("向面前挥剑，可以斩断脆弱的障碍。"),TEXT("近战攻击   ·   不消耗魔力")});
+    if(Tab==3)
+        for(int32 I=OriginalRooms;I<RoomCount;++I) if(Run.Looted[I] && Rooms[I].Find==EFind::Relic)
+            Items.Add({3,Rooms[I].Name,TEXT("1"),Tales[Rooms[I].Chapter][District(I)].Name,
+                FString(Chapters[Rooms[I].Chapter].Number)+TEXT("  ·  支路遗物")});
+
     if(Tab==2)
     {
-        Items.Add({1,TEXT("治愈"),FString::Printf(TEXT("%d/3"),Run.Charges),TEXT("恢复 40 点生命，消耗 1 次治愈。"),TEXT("白露补充 1 次，篝火补满")});
+        Items.Add({1,TEXT("治愈"),FString::Printf(TEXT("%d/3"),Run.Charges),FString::Printf(TEXT("恢复 %d 点生命，消耗 1 次治愈。"),40+Run.Plumes()),TEXT("白露补充 1 次，篝火补满")});
+        if(Run.Gear.Has(Sun)) Items.Add({5,TEXT("踏光"),TEXT("被动"),TEXT("跳起后，还能借光升高一次。"),TEXT("白塔守望者  ·  永久")});
+        if(Run.Gear.Has(Yew)) Items.Add({5,TEXT("穿风"),TEXT("主动"),TEXT("朝面前疾行，落地后再度借力。"),TEXT("无声猎王  ·  永久")});
         if(Run.Looted[11]) Items.Add({5,TEXT("静水守护"),TEXT("被动"),TEXT("受到攻击时消耗 15 魔力，抵挡 10 点伤害。"),TEXT("魔力不足时失效")});
     }
     Box(719,337,2,295,Steel);
     if(Items.IsEmpty())
     {
         Icon(2,754,375,92);
-        Label(TEXT("尚未获得材料"),800,488,28,Cream,true);
+        Label(Tab==3?TEXT("尚未发现遗物"):TEXT("尚未获得材料"),800,488,28,Cream,true);
     }
     else
     {
@@ -354,57 +441,95 @@ void ACastleHUD::PaintBook()
     Box(318,670,962,2,Rim);
     Ornament(800,709,134,.75f);
 }
+void ACastleHUD::PanMap(int32 Step)
+{
+    int32 Next=MapFocus;
+    for(int32 I=0;I<RoomCount;++I) if(Run.OnMap(I))
+    {
+        const int32 X=MapCol(I);
+        if((X-MapFocus)*Step>0 && (Next==MapFocus || (Next-X)*Step>0)) Next=X;
+    }
+    MapFocus=Next;
+}
+
 void ACastleHUD::PaintMap()
 {
-    Frame(145,135,1310,630);
-    Label(Chapters[Chapter].Name,203,169,38,Gold);
-    Label(FString(TEXT("所在位置   /   "))+Rooms[Run.Room].Name,1076,181,23,Cream);
-    Box(204,235,1192,2,Rim);
-    // Derive bounds only from discovered rooms. No ghost exits or room count.
-    int32 MaxCol=0,MinRow=1,MaxRow=1;
-    for(int32 I=0;I<RoomCount;++I) if(Run.Visited[I] && Rooms[I].Chapter==Chapter)
+    Frame(114,104,1372,692);
+    const int32 Id=Run.Room;
+    const int32 Current=Rooms[Id].Chapter;
+    Label(Chapters[Current].Name,170,134,36,Gold);
+    const FString Area=Id<CoreRooms?FString(Rooms[Id].Name):
+        FString(Tales[Current][District(Id)].Name)+(SiteOf(Id)==0?TEXT(""):FString(TEXT("  /  "))+SiteName(Id));
+    Label(Area,1180,143,25,Cream,true);
+    Box(170,201,1260,1,Rim);
+
+    // The full strip and the readable close-up use exactly the same fog of war.
+    int32 Left=MapCol(Id),Right=Left;
+    for(int32 I=0;I<RoomCount;++I) if(Run.OnMap(I))
     {
-        MaxCol=FMath::Max(MaxCol,Rooms[I].Col);
-        MinRow=FMath::Min(MinRow,Rooms[I].Row);
-        MaxRow=FMath::Max(MaxRow,Rooms[I].Row);
+        Left=FMath::Min(Left,MapCol(I));
+        Right=FMath::Max(Right,MapCol(I));
     }
-    const float Pitch=FMath::Min(123.f,345.f/FMath::Max(1,MaxRow-MinRow));
-    const float Width=FMath::Min(196.f,990.f/FMath::Max(1,MaxCol));
-    const bool Dense=Pitch<65;
-    auto MapPoint=[=](int32 I)
+    const int32 Count=FMath::Min(9,Right-Left+1);
+    const int32 First=FMath::Clamp(MapFocus-4,Left,Right-Count+1);
+    auto DrawStrip=[&](bool Small)
     {
-        return FVector2D(800+Width*(Rooms[I].Col-MaxCol*.5f),448+Pitch*(Rooms[I].Row-(MinRow+MaxRow)*.5f));
-    };
-    for(int32 I=0;I<Edges;++I) if(Run.Traversed[I] && Rooms[Links[I].A].Chapter==Chapter && Rooms[Links[I].B].Chapter==Chapter)
-    {
-        const auto A=MapPoint(Links[I].A), B=MapPoint(Links[I].B);
-        Stroke(A.X,A.Y,B.X,B.Y,Rim,6);
-        Stroke(A.X,A.Y,B.X,B.Y,Gold,2);
-    }
-    for(int32 I=0;I<RoomCount;++I) if(Run.Visited[I] && Rooms[I].Chapter==Chapter)
-    {
-        const auto P=MapPoint(I);
-        const bool Here=I==Run.Room;
-        if(Dense)
+        const float DX=Small?FMath::Min(45.f,1180.f/(Right-Left+1)):FMath::Min(191.f,1230.f/Count);
+        const float DY=Small?13:78;
+        const float Middle=Small?(Left+Right)*.5f:First+(Count-1)*.5f;
+        const float W=DX*.402f,H=Small?5:26;
+        auto Visible=[&](int32 I)
         {
-            Box(P.X-67,P.Y-11,134,22,Here?Gold:Rim);
-            Box(P.X-65,P.Y-10,130,20,Here?0x47435b:Ink);
-            Label(Rooms[I].Name,P.X,P.Y-10,18,Here?Gold:Cream,true);
-            if(Rooms[I].Fire!=None) Icon(7,P.X+43,P.Y-12,22);
-            if(Here) Icon(5,P.X-67,P.Y-12,22);
-            if(I>=CoreRooms && Run.Cleared(I)) Box(P.X-38,P.Y+8,76,2,Gold);
-            continue;
+            return Run.OnMap(I) && (Small || (MapCol(I)>=First && MapCol(I)<First+Count));
+        };
+        auto Pos=[&](int32 I)
+        {
+            return FVector2D(800+DX*(MapCol(I)-Middle),(Small?642:407)+DY*(MapRow(I)-1));
+        };
+        if(Small)
+        {
+            const float U=800+DX*(First-Middle-.5f);
+            Box(U,610,Count*DX,64,Gold,.09f);
+            Box(U,673,Count*DX,2,Gold);
         }
-        Box(P.X-83,P.Y-34,166,68,Here?Gold:Rim);
-        Box(P.X-80,P.Y-31,160,62,Here?0x47435b:Ink);
-        Label(Rooms[I].Name,P.X,P.Y-14,23,Here?Gold:Cream,true);
-        if(Rooms[I].Fire!=None) Icon(7,P.X+54,P.Y-49,30);
-        if(Here) Icon(5,P.X-86,P.Y-50,34);
-    }
-    Box(204,659,1192,2,Rim);
-    if(Run.Room>=CoreRooms) Label(Tales[Chapter][District(Run.Room)].Name,1100,694,22,Gold);
-    Icon(5,207,692,32); Label(TEXT("当前位置"),251,694,22,Cream);
-    Icon(7,406,692,32); Label(TEXT("篝火"),451,694,22,Cream);
+        for(int32 I=0;I<Edges;++I)
+        {
+            const auto& L=Links[I];
+            if(!Run.OnMapEdge(I) || !Visible(L.A) || !Visible(L.B)) continue;
+            const auto A=Pos(L.A),B=Pos(L.B);
+            const bool Side=IsSideRoom(L.A) || IsSideRoom(L.B);
+            Stroke(A.X,A.Y,B.X,B.Y,Side?Ice:Gold,Small?1.5f:3.f);
+            if(!Small && Shaft(L))
+                for(int32 J=-1;J<=1;++J)
+                    Stroke(A.X-5,(A.Y+B.Y)/2+J*6,A.X+5,(A.Y+B.Y)/2+J*6,Ice,2);
+        }
+        for(int32 I=0;I<RoomCount;++I) if(Visible(I))
+        {
+            const auto P=Pos(I);
+            const bool Here=I==Id, Lit=I>=CoreRooms && Run.Cleared(I) && SiteOf(I)!=0;
+            const uint32 Border=Here?Cream:IsSideRoom(I)?Ice:Lit?Gold:Rim;
+            Box(P.X-W,P.Y-H,W*2,H*2,Border);
+            if(Small)
+            {
+                if(Here) Box(P.X-2,P.Y-10,4,20,Cream);
+                continue;
+            }
+            Box(P.X-W+2,P.Y-H+2,W*2-4,H*2-4,Here?0x755d47:Lit?0x313441:Night);
+            const float FontSize=FMath::Min(23.f,(2*W-7)/FString(SiteName(I)).Len());
+            Label(SiteName(I),P.X,P.Y-FontSize*.53f,FontSize,Here?Cream:Lit?Gold:Muted,true);
+            if(!IsSideRoom(I) && SiteOf(I)>0 && SiteOf(I)<6 && (Mandatory(I)&(1<<SiteOf(I))))
+                Flare(P.X,P.Y-H,8,Lit?Gold:Ice);
+            if(Rooms[I].Fire!=None) Icon(7,P.X+W-15,P.Y-H-9,23);
+            if(Here) Icon(5,P.X-W-9,P.Y-H-9,25);
+        }
+    };
+    DrawStrip(false);
+    if(Right-Left>=9) DrawStrip(true);
+    Box(170,702,1260,1,Rim);
+    Icon(5,176,733,27); Label(TEXT("当前位置"),211,733,20,Cream);
+    Icon(7,340,733,27); Label(TEXT("篝火"),378,733,20,Cream);
+    if(Run.OnMap(Wing(Current,0)))
+        Label(FString::Printf(TEXT("圣龛    %d / 6"),Run.Lit(Current)),1218,733,21,Gold);
 }
 void ACastleHUD::DrawHUD()
 {
@@ -414,7 +539,7 @@ void ACastleHUD::DrawHUD()
     PadX=(Canvas->SizeX-1600*Scale)/2;
     PadY=(Canvas->SizeY-900*Scale)/2;
     PaintWorld();
-    if(Panel==EPanel::Play) { PaintVitals(); Title(); }
+    if(Panel==EPanel::Play) { PaintVitals(); DrawCooldown(); Title(); }
     if(Panel!=EPanel::Play)
     {
         Box(0,0,1600,900,Ink,Panel==EPanel::Story?.32f:.78f);
@@ -424,7 +549,8 @@ void ACastleHUD::DrawHUD()
         else PaintMap();
     }
 #if !UE_BUILD_SHIPPING
-    if(Verify) CheckPlay();
+    if(CheckGear) CheckArmory();
+    else if(Verify) CheckPlay();
 #endif
 }
 #if !UE_BUILD_SHIPPING
@@ -432,7 +558,7 @@ void ACastleHUD::DrawHUD()
 void ACastleHUD::CheckPlay()
 {
     if(FPlatformTime::Seconds()<CaptureAt || FScreenshotRequest::IsScreenshotRequested()) return;
-    CaptureAt=FPlatformTime::Seconds()+.45;
+    CaptureAt=FPlatformTime::Seconds()+.31;
     auto Snap=[&](const TCHAR* Kind)
     {
         FString File=FString::Printf(TEXT("%s_%s.png"),Chapters[Chapter].Map,Kind);
@@ -459,35 +585,330 @@ void ACastleHUD::CheckPlay()
     case 5: Snap(Chapter==0?TEXT("Map"):TEXT("Interior")); break;
     case 6:
         if(!Chapter) Atlas();
+        Arrive(Anchor(Chapter),610);
+        ProofStep=30;
+        break;
+    case 30:
+        Interact();
+        ensureAlways(Run.Room==Wing(Chapter,0));
         Arrive(Wing(Chapter,0),-150);
+        ProofStep=7;
+        break;
+    case 22:
+    {
+        const int32 A=Wing(Chapter,0,1);
+        Arrive(A,-330);
+        ProofStep=23;
+        break;
+    }
+    case 23:
+        Snap(TEXT("Landing"));
+        break;
+    case 24:
+        Vertical(BranchStep(Chapter,0));
+        ensureAlways(LiftEdge!=INDEX_NONE);
+        break;
+    case 25:
+        Snap(TEXT("Lift"));
+        break;
+    case 26:
+        if(LiftEdge!=INDEX_NONE){ --ProofStep; break; }
+        ensureAlways(Run.Room==Wing(Chapter,0,7));
+        Vertical(-BranchStep(Chapter,0));
+        ensureAlways(LiftEdge!=INDEX_NONE);
+        break;
+    case 27:
+        if(LiftEdge!=INDEX_NONE){ --ProofStep; break; }
+        ensureAlways(Run.Room==Wing(Chapter,0,1));
+        for(int32 J=0;J<RoomCount;++J)
+            ensureAlways(!Run.OnMap(J) || Rooms[J].Chapter==Chapter);
+        for(int32 J=0;J<Edges;++J)
+            ensureAlways(!Run.OnMapEdge(J) || (Rooms[Links[J].A].Chapter==Chapter && Rooms[Links[J].B].Chapter==Chapter));
+        if(Chapter==0)
+        {
+            for(int32 J=0;J<RoomCount;++J) if(Rooms[J].Chapter==Chapter) Run.Visited[J]=true;
+            for(int32 J=0;J<Edges;++J)
+                if(Rooms[Links[J].A].Chapter==Chapter && Rooms[Links[J].B].Chapter==Chapter) Run.Traversed[J]=true;
+            Atlas();
+        }
+        break;
+    case 28: if(Chapter==0) Snap(TEXT("BranchMap")); break;
+    case 29:
+        if(Chapter==0) Atlas();
+        if(Chapter==1 || Chapter==4)
+        {
+            Arrive(Wing(Chapter,Chapter==1?5:2,13),0);
+            Run.Looted[Run.Room]=Run.Solved[Run.Room]=true;
+            ProofStep=51;
+            break;
+        }
+        Arrive(Wing(Chapter,0,7+Branch(Chapter,0).ForkX),0);
+        ProofStep=32;
+        break;
+    case 51:
+        Interact();
+        ensureAlways(Fighting && Guardian==(Chapter==1?Blood:Eclipse));
+        break;
+    case 52:
+        Snap(TEXT("Rare"));
+        break;
+    case 53:
+        if(Guardian)
+        {
+            BossHP=1;
+            Face=1;
+            Hero->SetActorLocation(FVector(Origin()+BossX-60,0,Ground(Run.Room,BossX)+92));
+            Strike();
+            ensureAlways(!Fighting && Run.Gear.Has(Chapter==1?Blood:Eclipse));
+        }
+        Arrive(Wing(Chapter,0,7+Branch(Chapter,0).ForkX),0);
+        ProofStep=32;
+        break;
+    case 32:
+        ensureAlways(Trial(Run.Room)==ETrial::Landing && HasField(Run.Room));
+        if(!Chapter) Snap(TEXT("Fork"));
+        ProofStep=34;
+        break;
+    case 34:
+        Arrive(Wing(Chapter,0,13),0);
+        break;
+    case 35:
+        Interact();
+        ensureAlways(Panel==EPanel::Play && !Run.Looted[Run.Room]);
+        for(int32 S:{7,9,10,11,12})
+        {
+            const int32 Id=Wing(Chapter,0,S);
+            Run.Solved[Id]=Run.Slain[Id]=Run.Looted[Id]=true;
+        }
+        Run.Devices[Run.Room]=FieldGoal(Run.Room);
+        Interact();
+        ensureAlways(Panel==EPanel::Play);
+        ensureAlways(Run.Looted[Run.Room] && Run.RelicCount()==Chapter+1+int32(Chapter>=1)+int32(Chapter>=4));
+        ensureAlways(Run.MarksNeeded(Wing(Chapter,0,6))==Quota(Wing(Chapter,0,6))-1);
+        // Reach the far bank, release its grate, then walk back through the same gate.
+        for(int32 I=PreviousEdges;I<Edges;++I)
+        {
+            const auto& Link=Links[I];
+            if(Rooms[Link.A].Chapter!=Chapter) continue;
+            Arrive(Link.B,Link.At(Link.B));
+            ensureAlways(!Run.CanEnter(I));
+            Arrive(Link.A,Link.At(Link.A));
+            Interact();
+            ensureAlways(Run.Room==Link.B && Run.CanEnter(I) && Run.Traversed[I]);
+            Arrive(Link.B,Link.At(Link.B));
+            Interact();
+            ensureAlways(Run.Room==Link.A);
+        }
+        if(Chapter==0)
+        {
+            Arrive(Wing(0,0,1),0);
+            ProofStep=36;
+            break;
+        }
+        Arrive(Wing(Chapter,0,2),0);
+        ProofStep=8;
+        break;
+    case 36: case 37: case 38: case 39:
+    {
+        // Place above each ledge and let character movement resolve the landing.
+        const int32 K=ProofStep-37;
+        ensureAlways(Run.Lamps[Run.Room]==(1<<K)-1);
+        const auto B=Flight(Run.Room,K);
+        Hero->SetActorLocation(FVector(Origin()+B.X,0,BaseZ(Run.Room)+B.Top+105));
+        break;
+    }
+    case 40:
+        ensureAlways(Run.Lamps[Run.Room]==7);
+        Interact();
+        ensureAlways(Panel==EPanel::Play && Run.Cleared(Run.Room));
+        Arrive(Wing(0,0,3),0);
+        break;
+    case 41:
+        for(int32 K=0;K<3;++K)
+        {
+            const int32 Id=Run.Room;
+            ensureAlways(Run.Waves[Id]==K && BeastHP==3);
+            Hero->SetActorLocation(FVector(Origin()+BeastPosition(Id)-90,0,Ground(Id,0)+92));
+            Face=1;
+            if(K)
+            {
+                Cycle=.6f;
+                Strike();
+                ensureAlways(BeastHP==3);
+            }
+            Cycle=0;
+            for(int32 N=0;N<3;++N) Strike();
+        }
+        ensureAlways(Run.Slain[Run.Room] && Run.Cleared(Run.Room));
+        Arrive(Wing(0,0,3),0);
+        ProofStep=44;
+        break;
+    case 44:
+        ensureAlways(Panel==EPanel::Play && Run.Cleared(Run.Room));
+        Arrive(Wing(Chapter,0,2),0);
+        ProofStep=8;
         break;
     case 7:
         ensureAlways(!Run.Complete(Chapter));
         ensureAlways(FMath::Abs(Hero->GetActorLocation().Z-Ground(Run.Room,-150)-90)<6);
         Snap(TEXT("Wing"));
-        Arrive(Wing(Chapter,0,2),0);
+        ProofStep=Chapter==1?54:22;
+        break;
+    case 54:
+        ensureAlways(Run.Gear.Has(Sun));
+        Arrive(Wing(Chapter,0),-515);
+        break;
+    case 55:
+        Hero->Jump();
+        CaptureAt=FPlatformTime::Seconds()+.22;
+        break;
+    case 56:
+        ensureAlways(Hero->GetCharacterMovement()->IsFalling());
+        AirStep();
+        Hero->StopJumping();
+        ensureAlways(AirUsed);
+        CaptureAt=FPlatformTime::Seconds()+.94;
+        break;
+    case 57:
+        UE_LOG(LogTemp,Display,TEXT("SkyTest feather=%d feet=%.1f gravity=%.0f jump=%.0f"),Run.Feathers[Run.Room],
+            Hero->GetActorLocation().Z-BaseZ(Run.Room)-90,Hero->GetCharacterMovement()->GetGravityZ(),Hero->GetCharacterMovement()->JumpZVelocity);
+        ensureAlways(Run.Feathers[Run.Room]);
+        ProofStep=22;
         break;
     case 8:
-        if(Trial(Run.Room)==ETrial::Stars) Interact();
+        for(int32 J=1;J<=5;++J)
+            if(Trial(Wing(Chapter,0,J))==ETrial::Stars) Arrive(Wing(Chapter,0,J),0);
+        NoticeTime=0;
+        CaptureAt=FPlatformTime::Seconds()+.64;
         break;
-    case 9: Snap(TEXT("Board")); break;
+    case 9:
+        ensureAlways(int32(FieldKind(Run.Room))==Chapter);
+        Snap(TEXT("Field"));
+        if(Chapter==7) ProofStep=58;
+        break;
+    case 58:
+    {
+        const auto B=FieldStep(Run.Room,0);
+        Hero->SetActorLocation(FVector(Origin()+B.X,0,BaseZ(Run.Room)+B.Top+92));
+        Hero->GetCharacterMovement()->SetMovementMode(MOVE_Walking);
+        Interact();
+        ensureAlways(Carry==0);
+        Hero->SetActorLocation(FVector(Origin(),0,Ground(Run.Room,0)+92));
+        break;
+    }
+    case 59:
+        Snap(TEXT("Duet"));
+        ProofStep=10;
+        break;
     case 10:
-        if(Panel==EPanel::Puzzle) ShowPanel(EPanel::Puzzle);
+    {
+        // Exercise the live action handlers. Only movement between marked ledges is simulated.
+        const int32 TestId=Run.Room;
+        const auto K=FieldKind(TestId);
+        const auto Place=[&](int32 J)
+        {
+            const auto Ledge=FieldStep(TestId,J);
+            Hero->SetActorLocation(FVector(Origin()+Ledge.X,0,BaseZ(TestId)+Ledge.Top+92));
+            Hero->GetCharacterMovement()->SetMovementMode(MOVE_Walking);
+            LastPerch=INDEX_NONE;
+            FieldClock=0;
+            ensureAlways(Perch()==J);
+            StepField(0);
+        };
+        for(int32 I=0;I<6 && !Run.Cleared(TestId);++I)
+        {
+            const int32 J=K==EField::Beacon || K==EField::Spire?FieldOrder(TestId,I):I;
+            if(K==EField::Mirror)
+            {
+                if((1+((TestId*19+District(TestId)*7)%63))&(1<<J)){ Place(J); Interact(); }
+                continue;
+            }
+            if(!(FieldGoal(TestId)&(1<<J)) || (Run.Devices[TestId]&(1<<J))) continue;
+            if(K==EField::Hearth)
+            {
+                Hero->SetActorLocation(FVector(Origin(),0,Ground(TestId,0)+92));
+                Interact();
+            }
+            Place(J);
+            if(K==EField::Sluice || K==EField::Duet) Interact();
+            if(K==EField::Duet || K==EField::Shade) Place(5-J);
+            if(K==EField::Pennant || K==EField::Shade) Strike();
+        }
+        ensureAlways(Run.Cleared(TestId) && Panel==EPanel::Play);
+        UE_LOG(LogTemp,Display,TEXT("FieldTest %d completed=%d bits=%d"),Chapter,Run.Cleared(TestId),Run.Devices[TestId]);
+        // Check the real altar handler with exactly the discounted number of marks.
+        const int32 Shrine=Wing(Chapter,0,6);
+        Arrive(Shrine,0);
+        for(int32 S=1;S<=5;++S)
+        {
+            const int32 Id=Wing(Chapter,0,S);
+            const bool Required=(Mandatory(Shrine)&(1<<S))!=0;
+            Run.Slain[Id]=Run.Solved[Id]=Run.Looted[Id]=Required;
+        }
+        Run.Devices[Shrine]=FieldGoal(Shrine);
+        Interact();
+        ensureAlways(Panel==EPanel::Play && !Run.Cleared(Shrine));
+        for(int32 S=1;S<=5 && Run.Missing(Shrine)!=INDEX_NONE;++S)
+        {
+            const int32 Id=Wing(Chapter,0,S);
+            Run.Slain[Id]=Run.Solved[Id]=Run.Looted[Id]=true;
+        }
+        ensureAlways(Run.CompleteMarks(Shrine)==Quota(Shrine)-1);
+        Interact();
+        ensureAlways(Panel==EPanel::Story && Dialogue==5 && Run.Cleared(Shrine));
+        if(Panel==EPanel::Story) Advance();
         Arrive(Wing(Chapter,3,8),0);
-        Run.Solved[Run.Room-1]=Run.Slain[Run.Room-1]=Run.Looted[Run.Room-1]=true;
+        for(int32 S:{7,9,10,11,12})
+        {
+            const int32 Id=Wing(Chapter,3,S);
+            Run.Solved[Id]=Run.Slain[Id]=Run.Looted[Id]=true;
+        }
         break;
-    case 11: Interact(); break;
+    }
+    case 11:
+        Run.Devices[Run.Room]=FieldGoal(Run.Room);
+        Interact();
+        ensureAlways(Panel==EPanel::Puzzle);
+        for(int32 J=0;J<Rounds(Run.Room) && Panel==EPanel::Puzzle;++J) FinishRound();
+        break;
     case 12: Snap(TEXT("Trace")); break;
     case 13:
         ensureAlways(Panel==EPanel::Story);
         if(Panel==EPanel::Story) Advance();
         for(int32 D=0;D<Districts;++D) Run.Solved[Wing(Chapter,D,6)]=true;
+        Arrive(Wing(Chapter,5,6),610);
+        ProofStep=31;
+        break;
+    case 31:
+        Interact();
+        ensureAlways(Run.Room==Chapters[Chapter].Last);
         Arrive(Chapters[Chapter].Last,Chapter<6?619:0);
+        ProofStep=14;
         break;
     case 14:
         Snap(TEXT("End"));
         break;
     case 15:
+        if(Chapter!=6)
+        {
+            Interact();
+            ensureAlways(Fighting && Guardian==Warden(Run.Room));
+            if(Guardian)
+            {
+                BossHP=1;
+                Face=1;
+                Hero->SetActorLocation(FVector(Origin()+BossX-80,0,Ground(Run.Room,BossX)+92));
+                Strike();
+                ensureAlways(!Fighting && Run.Gear.Has(Warden(Run.Room)));
+                Arrive(Chapters[Chapter].Last,Chapter<6?619:0);
+                ProofStep=50;
+                break;
+            }
+        }
+        if(Chapter==6) ProofStep=16;
+        [[fallthrough]];
+    case 50:
+        ProofStep=16;
         Interact();
         if(Chapter==6)
         {
@@ -497,7 +918,32 @@ void ACastleHUD::CheckPlay()
             ensureAlways(Fighting);
         }
         break;
-    case 16: Snap(Chapter==6?TEXT("Battle"):TEXT("Dawn")); break;
+    case 16:
+        if(Chapter==7)
+        {
+            ensureAlways(Panel==EPanel::Puzzle && Board.Kind==ETrial::Hearing);
+            Snap(TEXT("Hearing"));
+            ProofStep=42;
+        }
+        else Snap(TEXT("Battle"));
+        break;
+    case 42:
+        Choose();
+        ensureAlways(Progress==1 && Run.Stages[49]==0);
+        for(int32 K=0;K<UE_ARRAY_COUNT(Testimony);++K)
+        {
+            ensureAlways(Board.Kind==ETrial::Hearing);
+            MoveCursor(Testimony[K],0);
+            Choose();
+            ensureAlways(Run.Stages[49]==2*K+1);
+            FinishRound();
+        }
+        ensureAlways(Panel==EPanel::Story && Run.Solved[49]);
+        break;
+    case 43:
+        Snap(TEXT("Dawn"));
+        ProofStep=17;
+        break;
     case 17:
         if(Chapter==6)
         {
@@ -546,13 +992,27 @@ void ACastleHUD::DrawTrials(int32 Id)
             Box(P.X-65,P.Y,130,14,Ink);
             Box(P.X-65,P.Y,130,3,Gold);
             Ornament(P.X,P.Y+8,54,.85f);
+            if(I<3) Box(P.X-6,P.Y-16,12,12,(Run.Lamps[Id]&(1<<I))?Gold:Steel);
             for(int32 S:{-1,1}) Stroke(P.X+S*57,P.Y,P.X+S*57,P.Y-675,Steel,1);
         }
     }
     if(Id!=Run.Room || Panel==EPanel::Story) return;
-    const auto P=Point(0,Ground(Id,0)+235);
-    if(T==ETrial::Shrine || T==ETrial::Vault || T==ETrial::Stars || T==ETrial::Bells ||
-       T==ETrial::Glass || (Id==45 && !Fighting) || Id==49)
+    if(Fighting) return;
+    const int32 Prize=Warden(Id);
+    if(Prize && Prize!=Lyre && !Run.Gear.Has(Prize) && (Rare(Prize)?Run.Looted[Id]:Run.Complete(Chapter)))
+    {
+        const auto Seal=Point(0,Ground(Id,0)+206);
+        Glow(Seal.X,Seal.Y,100,Arms[Prize].Color,.9f);
+        Emblem(Prize,Seal.X,Seal.Y+6*FMath::Sin(Clock*2),.44f,0,1,true);
+        if(Panel==EPanel::Play && FMath::Abs(X())<236)
+            Label(FString(Rare(Prize)?TEXT("禁忌挑战  ·  "):TEXT("守关者  ·  "))+Arms[Prize].Owner,800,135,26,Arms[Prize].Color,true);
+        return;
+    }
+    if(HasField(Id)) return;
+    const int32 Spot=MemorySpot(Id);
+    const int32 Altar=Spot==None?0:Spot;
+    const auto P=Point(Altar,Ground(Id,Altar)+235);
+    if(Spot!=None || T==ETrial::Rest || (Id==45 && !Fighting) || Id==49)
     {
         const uint32 Tint=Run.Solved[Id]?Gold:Ice;
         const float V=P.Y+5*FMath::Sin(Clock*2);
@@ -562,13 +1022,13 @@ void ACastleHUD::DrawTrials(int32 Id)
             Stroke(P.X+13,V,P.X,V+17*S,Tint,2);
         }
         if(!Run.Solved[Id]) Box(P.X-3,V-3,6,6,Cream);
-        if(T==ETrial::Shrine)
-            for(int32 I=1;I<=5;++I) Box(P.X+(I-3)*22-5,V+34,10,5,Run.Cleared(Id-6+I)?Gold:Steel);
     }
     if(Id>=CoreRooms && FMath::Abs(X())<360 && Panel==EPanel::Play)
     {
-        const TCHAR* Hint=T==ETrial::Ascent?TEXT("悬梁  ·  取下高处的铜片"):Rooms[Id].Name;
-        Label(Hint,800,132,24,Gold,true);
+        const TCHAR* Hint=T==ETrial::Ascent?TEXT("悬梁  ·  踏亮三盏灯，登顶取印"):
+            Rooms[Id].Name;
+        const FString Area=SiteOf(Id)==0?FString():FString(Tales[Chapter][District(Id)].Name)+TEXT("  ·  ");
+        Label(Area+Hint,800,132,24,Gold,true);
     }
 }
 
@@ -576,6 +1036,24 @@ void ACastleHUD::DrawPuzzle()
 {
     Frame(345,115,910,670);
     const ETrial T=Board.Kind;
+    Label(FString::Printf(TEXT("%d   /   %d"),Run.Stages[Run.Room]+1,Rounds(Run.Room)),800,740,21,Gold,true);
+    if(T==ETrial::Landing){ PaintLightPath(); return; }
+    if(T==ETrial::Hearing)
+    {
+        Label(TEXT("黎明广场  ·  五地听证"),800,164,36,Gold,true);
+        Label(Witnesses[Run.Stages[49]/2],800,283,24,Cream,true);
+        Ornament(800,364,165,.85f);
+        Label(TEXT("哪件物证能印证这段证言？"),800,411,24,Ice,true);
+        for(int32 I=0;I<5;++I)
+        {
+            const int32 U=800+(I-2)*156;
+            Box(U-73,500,146,88,Cursor==I?Gold:Rim);
+            Box(U-70,503,140,82,Ink);
+            Label(Proofs[I],U,528,24,Cursor==I?Gold:Muted,true);
+        }
+        if(Progress) Label(TEXT("这份记录与证言不符。再翻一翻。"),800,654,22,Rose,true);
+        return;
+    }
     if(T==ETrial::Archive)
     {
         Label(Instruments[Chapter],800,190,40,Gold,true);
@@ -631,9 +1109,12 @@ void ACastleHUD::DrawCrown()
     if(!Sovereign || (Run.Room!=45 && Chapter!=7)) return;
     const bool Ally=Chapter==7;
     const bool Fall=!Ally && Run.Confronted;
-    const bool Play=Fighting && CastTime<1.22f;
-    const int32 Pos=Ally?FMath::Clamp(FMath::RoundToInt(X())-200,-600,600):BossX;
-    const auto Feet=Point(Pos,Ground(Run.Room,Pos));
+    const bool Play=Fighting && !Guardian && CastTime<1.22f;
+    const bool Holding=Ally && !Fighting && FieldRoom==Run.Room && Carry>=0 &&
+        HasField(Run.Room) && FieldKind(Run.Room)==EField::Duet;
+    const auto Seat=Holding?FieldStep(Run.Room,Carry):FBeam{};
+    const int32 Pos=Holding?Seat.X:Ally?FMath::Clamp(FMath::RoundToInt(X())-200,-600,600):BossX;
+    const auto Feet=Point(Pos,Holding?BaseZ(Run.Room)+Seat.Top:Ground(Run.Room,Pos));
     const bool Flip=Pos<X();
     const float U=Fall?1451.f:Play?721.f:0.f;
     const float W=Fall?721.f:Play?714.f:719.f;
@@ -648,13 +1129,13 @@ void ACastleHUD::DrawCrown()
     };
     if(!Fall && !Play){ Strip(0,.3f,609); Strip(.3f,.7f,W); }
     else Strip(0,1,W);
-    if(!Fighting) return;
+    if(!Fighting || Guardian) return;
     Label(TEXT("魔王    Fll"),800,55,29,Gold,true);
     Box(487,99,626,10,Ink);
-    Box(490,102,620*BossHP/18.f,4,Rose);
+    Box(490,102,620.f*BossHP/Arms[Lyre].Life,4,Rose);
     if(Play)
     {
-        for(int32 I=0;I<(BossHP<=12?2:1);++I)
+        for(int32 I=0;I<(BossHP<=Arms[Lyre].Life*2/3?2:1);++I)
         {
             const int32 At=I?-TargetX:TargetX;
             const auto P=Point(At,Ground(45,At));
@@ -662,10 +1143,43 @@ void ACastleHUD::DrawCrown()
             Box(P.X-96,P.Y-8,192,8,Rose);
             Box(P.X-1,0,2,P.Y*FMath::Min(1.f,CastTime/1.12f),Cream);
         }
-        if(BossHP<=6) for(int32 J=0;J<5;++J)
+        if(BossHP<=Arms[Lyre].Life/3) for(int32 J=0;J<5;++J)
         {
             const auto P=Point(Xs[J],Ground(45,Xs[J]));
             Box(P.X,P.Y-65,Xs[J+1]-Xs[J],65,Rose,.20f+CastTime*.18f);
         }
+    }
+}
+
+void ACastleHUD::PaintLightPath()
+{
+    Label(TEXT("巡灯"),800,152,38,Gold,true);
+    Label(TEXT("每盏灯只经过一次，最后抵达蓝星。沿原路可退回"),800,222,23,Ice,true);
+    auto U=[](int32 I){ return 800+82*(I%5-2); };
+    auto V=[](int32 I){ return 482+82*(I/5-2); };
+    const auto& Path=PathBoard;
+    const int32 Goal=Path.Solution[Path.Count-1];
+    for(int32 I=0;I<25;++I)
+    {
+        if(!Path.Active[I]) continue;
+        Box(U(I)-36,V(I)-36,72,72,I==Goal?Ice:Rim);
+        Box(U(I)-33,V(I)-33,66,66,Ink);
+        Box(U(I)-4,V(I)-4,8,8,Steel);
+    }
+    for(int32 K=0;K<Path.Length;++K)
+    {
+        const int32 I=Path.Trail[K];
+        if(K>0) Stroke(U(Path.Trail[K-1]),V(Path.Trail[K-1]),U(I),V(I),Gold,5);
+        Box(U(I)-7,V(I)-7,14,14,Gold);
+        if(K==Path.Length-1)
+        {
+            Box(U(I)-16,V(I)-16,32,32,Gold);
+            Box(U(I)-10,V(I)-10,20,20,Cream);
+        }
+    }
+    for(int32 S:{-1,1})
+    {
+        Stroke(U(Goal)-18,V(Goal),U(Goal),V(Goal)+22*S,0x70ccff,4);
+        Stroke(U(Goal)+18,V(Goal),U(Goal),V(Goal)+22*S,0x70ccff,4);
     }
 }
